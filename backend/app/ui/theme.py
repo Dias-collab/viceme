@@ -42,6 +42,20 @@ def apply_theme() -> None:
             color: var(--vm-ink);
         }
 
+        [data-testid="stHeader"] {
+            background: transparent !important;
+            border-bottom: none !important;
+            box-shadow: none !important;
+        }
+
+        [data-testid="stToolbar"] {
+            display: none !important;
+        }
+
+        [data-testid="stDecoration"] {
+            display: none !important;
+        }
+
         [data-testid="stSidebar"] {
             background:
                 linear-gradient(180deg, #14202b 0%, #1c2d3a 56%, #223746 100%);

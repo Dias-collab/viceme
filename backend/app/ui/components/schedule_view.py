@@ -274,9 +274,9 @@ def render_schedule_view() -> None:
     if "life_schedule_inputs" not in st.session_state:
         st.session_state["life_schedule_inputs"] = defaults
 
-    entry, summary = st.columns([1.25, 1])
+    form_col, snap_col, vis_col = st.columns([1.05, 1.05, 1.6])
 
-    with entry:
+    with form_col:
         if profile_prefs:
             _render_html(
                 f"""
@@ -464,8 +464,8 @@ def render_schedule_view() -> None:
     overload_level = str(analysis["overload_risk"])
     best_window = analysis["best_window"]
 
-    with summary:
-        st.subheader("Capacity snapshot")
+    with snap_col:
+        st.subheader(_label("Capacity snapshot", "Capacity snapshot"))
         profile_prefs = profile_prefs or {}
         if current_user_id():
             db = SessionLocal()
@@ -474,135 +474,94 @@ def render_schedule_view() -> None:
             finally:
                 db.close()
             if latest_schedule:
-                st.caption(f"Loaded latest schedule #{latest_schedule.id} from DB for user_id={current_user_id()}.")
-        cap1, cap2 = st.columns(2)
-        with cap1:
-            metric_card("Awake time", _hours(awake_minutes), "Time available outside sleep")
-        with cap2:
-            metric_card("Sleep", _hours(sleep_minutes), "Recovery block")
-        cap3, cap4 = st.columns(2)
-        with cap3:
-            metric_card("Free windows", _hours(free_total), f"{len(windows)} usable opening(s)")
-        with cap4:
-            metric_card("Fixed load", f"{load_ratio:.0%}", "Work, commute, meals, recovery")
-        cap5, cap6 = st.columns(2)
-        with cap5:
-            metric_card(
-                "Planning capacity",
-                _hours(int(analysis["usable_capacity_minutes"])),
-                str(analysis["capacity_band"]),
-            )
-        with cap6:
-            metric_card(
-                "Heavy tasks today",
-                str(analysis["heavy_blocks"]),
-                f"{analysis['recommended_focus_minutes']} min focus + recovery",
-            )
-        st.caption(
-            _label(
-                "This is a high-load day. Planning should be conservative." if overload_level == "High" else "This day has usable planning capacity.",
-                "Это день с высокой загрузкой. Планирование должно быть осторожным." if overload_level == "High" else "В этом дне есть usable capacity для планирования.",
-            )
-        )
+                st.caption(f"Schedule #{latest_schedule.id}")
+        c1, c2, c3 = st.columns(3)
+        with c1:
+            metric_card(_label("Awake", "Бодрств."), _hours(awake_minutes), _label("outside sleep", "вне сна"))
+        with c2:
+            metric_card(_label("Sleep", "Сон"), _hours(sleep_minutes), _label("recovery", "восст."))
+        with c3:
+            metric_card(_label("Free", "Свободно"), _hours(free_total), f"{len(windows)} {_label('slots', 'окна')}")
+        c4, c5, c6 = st.columns(3)
+        with c4:
+            metric_card(_label("Load", "Загрузка"), f"{load_ratio:.0%}", _label("fixed blocks", "фикс. блоки"))
+        with c5:
+            metric_card(_label("Capacity", "Ёмкость"), _hours(int(analysis["usable_capacity_minutes"])), str(analysis["capacity_band"]))
+        with c6:
+            metric_card(_label("Tasks", "Задачи"), str(analysis["heavy_blocks"]), f"{analysis['recommended_focus_minutes']} min")
 
-        saved_result = st.session_state.get("life_schedule_saved_result")
-        if saved_result:
-            saved_capacity = saved_result["capacity"]
-            cap5, cap6 = st.columns(2)
-            with cap5:
-                metric_card(
-                    "Daily capacity",
-                    _hours(saved_capacity["daily_capacity_minutes"]),
-                    "From orchestrator output",
-                )
-            with cap6:
-                metric_card(
-                    "Weekly capacity",
-                    _hours(saved_capacity["weekly_capacity_minutes"]),
-                    "weekday * 5 + weekend * 2",
-                )
-            st.caption(
-                f"SQLite saved profile_id={saved_result['profile_id']} "
-                f"schedule_id={saved_result['schedule_id']}"
-            )
-
+        risk_color = {"High": "#e05d5d", "Medium": "#c77803", "Low": "#35b779"}[overload_level]
+        risk_label = _label(overload_level, {"High": "Высокий", "Medium": "Средний", "Low": "Низкий"}[overload_level])
         _render_html(
             f"""
-            <div class="vm-soft-panel">
+            <div class="vm-soft-panel" style="padding:0.7rem 1rem;">
                 <div class="vm-card-title">{_label("Overload risk", "Риск перегруза")}</div>
-                <div class="vm-card-value" style="font-size:1.35rem;">{_label(overload_level, {"High": "Высокий", "Medium": "Средний", "Low": "Низкий"}[overload_level])}</div>
-                <div class="vm-card-note">{load_ratio:.0%} {_label("of awake time is already allocated.", "времени бодрствования уже занято.")}</div>
-                <div class="vm-card-note">{_label("Recommendation: do not add more than one demanding task today.", "Рекомендация: не добавляй больше одной сложной задачи сегодня.")}</div>
+                <div style="display:flex;align-items:center;gap:0.6rem;margin:0.3rem 0;">
+                    <span style="font-size:1.2rem;font-weight:800;color:{risk_color};">{risk_label}</span>
+                    <span class="vm-card-note" style="margin:0;">{load_ratio:.0%} {_label("allocated", "занято")}</span>
+                </div>
                 <div class="vm-card-note">{_label(str(analysis["recommendation"]), str(analysis["recommendation"]))}</div>
             </div>
             """
         )
 
-        _render_html(
-            f"""
-            <div class="vm-soft-panel">
-                <div class="vm-card-title">{_label("Week and month forecast", "Week and month forecast")}</div>
-                <div class="vm-data-row"><span>{_label("Weekday approximation", "Weekday approximation")}</span><span class="vm-check">{_hours(int(analysis["weekly_capacity_minutes"]))}</span></div>
-                <div class="vm-data-row"><span>{_label("Monthly forecast", "Monthly forecast")}</span><span class="vm-check">{_hours(int(analysis["monthly_capacity_minutes"]))}</span></div>
-                <div class="vm-card-note">{_label("Forecast is conservative: it limits high-load days to one demanding block and keeps recovery time protected.", "Forecast is conservative: it limits high-load days to one demanding block and keeps recovery time protected.")}</div>
-            </div>
-            """
-        )
-
         if best_window:
-            start = int(best_window["start"])
-            end = int(best_window["end"])
+            bw_start = int(best_window["start"])
+            bw_end = int(best_window["end"])
             _render_html(
                 f"""
-                <div class="vm-soft-panel">
-                    <div class="vm-card-title">{_label("Best planning window", "Лучшее окно для цели")}</div>
-                    <div class="vm-card-value" style="font-size:1.25rem;">{_format_minutes(start)}-{_format_minutes(end)}</div>
-                    <div class="vm-card-note">{_label(f"Use only {analysis['recommended_focus_minutes']} minutes here for one focused task, then recovery.", f"Use only {analysis['recommended_focus_minutes']} minutes here for one focused task, then recovery.")}</div>
-                    <div class="vm-card-note">{_label("Best for: light learning, review, small project task", "Подходит для: легкого обучения, обзора, небольшой проектной задачи")}</div>
-                    <div class="vm-card-note">{_label("Energy fit: Medium", "Энергетическая совместимость: средняя")}</div>
+                <div class="vm-soft-panel" style="padding:0.7rem 1rem;">
+                    <div class="vm-card-title">{_label("Best window", "Лучшее окно")}</div>
+                    <div class="vm-card-value" style="font-size:1.1rem;">{_format_minutes(bw_start)}–{_format_minutes(bw_end)}</div>
+                    <div class="vm-card-note">{analysis["recommended_focus_minutes"]} min · {_label("light focus or review", "лёгкий фокус или ревью")}</div>
                 </div>
                 """
             )
 
-        _render_html(
-            f"""
-            <div class="vm-soft-panel">
-                <div class="vm-card-title">{_label("Agent recommendation", "Рекомендация агента")}</div>
-                <div class="vm-card-note">{_label("Use one short focus block only; do not turn every free window into deep work.", "Use one short focus block only; do not turn every free window into deep work.")}</div>
-                <div class="vm-card-note">{_label("Keep the remaining free time for recovery, reflection, or tomorrow prep.", "Keep the remaining free time for recovery, reflection, or tomorrow prep.")}</div>
-                <div class="vm-card-note">{_label("Use the longest free window for one focused but light goal.", "Используй самое длинное свободное окно для одной легкой фокус-задачи.")}</div>
-                <div class="vm-card-note">{_label("Keep the last short window for reflection or tomorrow prep.", "Короткое позднее окно лучше оставить для обзора дня или подготовки завтра.")}</div>
-                <div class="vm-card-note">{_label("Avoid heavy deep work after 21:00.", "Не ставь тяжелую deep work задачу после 21:00.")}</div>
-            </div>
-            """
-        )
+        with st.expander(_label("Week & month forecast", "Прогноз на неделю / месяц"), expanded=False):
+            _render_html(
+                f"""
+                <div class="vm-data-row"><span>{_label("Week", "Неделя")}</span><span class="vm-check">{_hours(int(analysis["weekly_capacity_minutes"]))}</span></div>
+                <div class="vm-data-row"><span>{_label("Month", "Месяц")}</span><span class="vm-check">{_hours(int(analysis["monthly_capacity_minutes"]))}</span></div>
+                """
+            )
+
+        saved_result = st.session_state.get("life_schedule_saved_result")
+        if saved_result:
+            saved_capacity = saved_result["capacity"]
+            with st.expander(_label("Orchestrator output", "Оркестратор"), expanded=False):
+                sc1, sc2 = st.columns(2)
+                with sc1:
+                    metric_card(_label("Daily", "День"), _hours(saved_capacity["daily_capacity_minutes"]), "")
+                with sc2:
+                    metric_card(_label("Weekly", "Неделя"), _hours(saved_capacity["weekly_capacity_minutes"]), "")
 
         if profile_prefs:
-            _render_html(
-                f"""
-                <div class="vm-soft-panel">
-                    <div class="vm-card-title">{_label("Profile constraints applied", "Ограничения профиля учтены")}</div>
-                    <div class="vm-data-row"><span>{_label("Preferred session length", "Длина сессии")}</span><span class="vm-check">{profile_prefs.get("session_length", 35)} min</span></div>
-                    <div class="vm-data-row"><span>{_label("Recovery need", "Нужна пауза")}</span><span class="vm-check">{profile_prefs.get("recovery_need", "Medium")}</span></div>
-                    <div class="vm-data-row"><span>{_label("Best focus window", "Лучшее окно фокуса")}</span><span class="vm-check">{profile_prefs.get("energy_pattern", "Morning focus")}</span></div>
-                    <div class="vm-data-row"><span>{_label("Planning style", "Стиль планирования")}</span><span class="vm-check">{", ".join(profile_prefs.get("planning_preferences", ["Short sessions"]))}</span></div>
-                </div>
-                """
-            )
+            with st.expander(_label("Profile constraints", "Ограничения профиля"), expanded=False):
+                _render_html(
+                    f"""
+                    <div class="vm-data-row"><span>{_label("Session", "Сессия")}</span><span class="vm-check">{profile_prefs.get("session_length", 35)} min</span></div>
+                    <div class="vm-data-row"><span>{_label("Recovery", "Восст.")}</span><span class="vm-check">{profile_prefs.get("recovery_need", "Medium")}</span></div>
+                    <div class="vm-data-row"><span>{_label("Focus", "Фокус")}</span><span class="vm-check">{profile_prefs.get("energy_pattern", "Morning")}</span></div>
+                    """
+                )
 
-        st.page_link("pages/3_goal_planning.py", label=_label("Use windows for goals", "Использовать окна для целей"), use_container_width=True)
-        st.page_link("pages/9_daily_check_in.py", label=_label("Adapt with check-in", "Адаптировать через чек-ин"), use_container_width=True)
+        if warnings:
+            for w in warnings:
+                st.warning(w, icon="⚠️")
 
-    st.subheader("Visual day blocks")
-    _render_legend()
-    _render_timeline(visible_blocks)
+        st.page_link("pages/3_goal_planning.py", label=_label("→ Use for goals", "→ Использовать для целей"), use_container_width=True)
+        st.page_link("pages/9_daily_check_in.py", label=_label("→ Adapt with check-in", "→ Адаптировать через чек-ин"), use_container_width=True)
 
-    st.subheader("Free windows for goals")
-    _render_goal_windows(windows)
-
-    with st.expander("Developer view: raw schedule", expanded=False):
-        minimal_rows = [
-            f"{_format_minutes(int(block['start']))}-{_format_minutes(int(block['end']))} {block['title']}"
-            for block in visible_blocks
-        ]
-        st.code("\n".join(minimal_rows), language="text")
+    with vis_col:
+        st.subheader(_label("Visual day blocks", "Визуальные блоки дня"))
+        _render_legend()
+        _render_timeline(visible_blocks)
+        st.subheader(_label("Free windows for goals", "Свободные окна для целей"))
+        _render_goal_windows(windows)
+        with st.expander(_label("Raw schedule", "Сырое расписание"), expanded=False):
+            minimal_rows = [
+                f"{_format_minutes(int(block['start']))}-{_format_minutes(int(block['end']))} {block['title']}"
+                for block in visible_blocks
+            ]
+            st.code("\n".join(minimal_rows), language="text")

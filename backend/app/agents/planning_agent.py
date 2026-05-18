@@ -29,11 +29,15 @@ class PlanningAgent(BaseAgent):
         weather = external_context.get("weather", {})
         city_recommendations = external_context.get("city_recommendations", [])
         goal_capacity = int(capacity.get("goal_capacity_minutes", capacity.get("daily_capacity_minutes", 120)))
+        # < 30 min/day: below a single Pomodoro — meaningful learning cannot happen at this intensity
+        # < 90 min/day: below recommended deep-work session minimum; medium risk of stall
         capacity_risk = "low"
         if goal_capacity < 30:
             capacity_risk = "high"
         elif goal_capacity < 90:
             capacity_risk = "medium"
+        # FeasibilityAgent overload_risk always takes precedence — it accounts for goal complexity
+        # beyond raw time (e.g. a 30-day language sprint is high-risk even with 2h free/day)
         if feasibility.get("overload_risk") == "high":
             capacity_risk = "high"
         proposals = [
@@ -121,6 +125,8 @@ class PlanningAgent(BaseAgent):
         )
 
     def _build_goal_block_proposals(self, context: dict, capacity_risk: str) -> list[dict]:
+        # 25 min under high risk keeps the block inside a single free window without eating recovery time
+        # 35 min is the lower bound of a focused deep-work micro-session when capacity is adequate
         if capacity_risk == "high":
             session_minutes = 25
         else:
@@ -174,6 +180,8 @@ class PlanningAgent(BaseAgent):
             for item in items
             if item
         ).lower()
+        # These markers signal a behavioral pattern: the user schedules evening study but skips it.
+        # The compound conditions avoid false positives — a single keyword is not enough evidence.
         markers = ["evening", "after work", "low energy", "missed", "study"]
         if ("evening" in text and "deep work" in text) or ("evening" in text and "miss" in text and "study" in text) or (
             "after work" in text and "low energy" in text and ("study" in text or "task" in text)
@@ -411,6 +419,8 @@ class PlanningAgent(BaseAgent):
         llm_proposals = llm_plan.get("schedule_change_proposals")
         if not isinstance(llm_proposals, list):
             llm_proposals = []
+        # Deterministic proposals first — safety rules before LLM suggestions.
+        # Memory proposals second — behavioral evidence before LLM creativity.
         merged["schedule_change_proposals"] = [*deterministic_proposals, *memory_proposals, *llm_proposals]
         return merged
 
@@ -424,6 +434,8 @@ def _string_list(value) -> list[str]:
 
 
 def _merge_with_memory_guardrail(fallback_items: list[str], llm_items: list[str]) -> list[str]:
+    # Memory-derived warnings (e.g. "evening miss risk") must survive LLM rewriting.
+    # If the LLM returns a cleaner plan that drops the warning, users miss actionable feedback.
     guardrails = [item for item in fallback_items if "Based on" in item and "memory" in item or "previous reflections" in item]
     if guardrails:
         return _merge_lists(guardrails, llm_items or fallback_items)

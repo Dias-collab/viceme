@@ -1,3 +1,3 @@
-Capstone project: ViceMe
-Student: Name LastName
-Description: Personal goal planning assistant with agent orchestration and life schedule awareness.
+﻿dias_oskenbayev@epam.com
+https://autocode.git.epam.com/hdedushka/viceme_capstone.git
+https://drive.google.com/drive/folders/1udFw3F2k9YPcp2IpvYSUXPbYRlfkkdF9?usp=sharing

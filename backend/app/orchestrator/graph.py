@@ -51,6 +51,11 @@ def run_goal_planning_graph(context: dict) -> list[dict[str, str]]:
     knowledge_agent = KnowledgeAgent(llm)
     planning_agent = PlanningAgent(llm)
 
+    # Agent chain: Profile → Context → Feasibility → Knowledge → Planning
+    # Profile first: all downstream agents need validated, normalized user data.
+    # Context runs before Feasibility so weather/calendar influence the overload assessment.
+    # Knowledge runs after Feasibility: retrieval query is enriched by the feasibility score.
+    # Planning runs last: it synthesises all prior outputs into a single actionable plan.
     profile_trace = profile_agent.run(state.to_agent_context()).__dict__
     state.add_trace(profile_trace)
     context_trace = context_agent.run(
@@ -138,6 +143,8 @@ def run_new_goal_flow(
     schedule = LifeSchedule.model_validate(schedule_payload["schedule"])
     state.life_schedule = schedule
     state.add_trace(schedule_trace)
+    # Capacity is computed deterministically from the schedule — not left to the LLM.
+    # Hard rules (sleep < 6.5 h → reject) run here before any agent sees the data.
     capacity = calculate_capacity(
         schedule.weekday_blocks,
         required_rest_buffer=int(day_answers.get("required_rest_buffer_minutes", 60)),
@@ -184,6 +191,8 @@ def run_new_goal_flow(
     state.context["calendar"] = context_payload.get("calendar", {})
     state.context["context_warnings"] = context_payload.get("context_warnings", [])
     state.add_trace(context_trace)
+    # Personal memory is fetched before FeasibilityAgent so behavior patterns
+    # (e.g. "user consistently misses evening sessions") can inform the overload assessment.
     state.memory["personal_memory"] = _retrieve_personal_memory_for_goal(
         user_id=schedule.user_id,
         goal=goal,
@@ -230,6 +239,8 @@ def run_new_goal_flow(
     planning_payload = json.loads(planning_trace["output"])
     state.plan = planning_payload
     state.add_trace(planning_trace)
+    # Context proposals are applied first (weather/calendar adjustments are lower-level).
+    # Planning proposals come second; they may reference the schedule already modified by context.
     schedule, context_decisions = _process_schedule_change_proposals(
         state,
         schedule,
@@ -593,6 +604,8 @@ def _process_schedule_change_proposals(
             reason = "proposal failed validation"
             final_proposal = validated
         elif validated.risk_level != "low" or validated.requires_user_confirmation:
+            # Changes touching sleep or work blocks are surfaced to the user rather than auto-applied.
+            # Silently modifying fixed commitments would erode user trust in the system.
             decision = "ask_user"
             reason = "medium/high risk requires confirmation"
             final_proposal = validated

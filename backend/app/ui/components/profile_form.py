@@ -376,10 +376,11 @@ def render_profile_form() -> None:
                             granted=bool(consent_local_storage),
                         ),
                     )
+                    record_id = record.id
                 finally:
                     db.close()
                 st.session_state["profile_baseline_summary"] = baseline
-                st.success(f"{text['saved']} #{record.id}.")
+                st.success(f"{text['saved']} #{record_id}.")
 
         st.page_link("pages/2_life_schedule.py", label=text["schedule"], use_container_width=True)
 
