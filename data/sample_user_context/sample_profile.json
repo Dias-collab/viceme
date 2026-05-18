@@ -1,0 +1,17 @@
+{
+  "display_name": "Aigerim",
+  "age": 21,
+  "gender": "female",
+  "height_cm": 168,
+  "weight_kg": 60,
+  "city": "Almaty",
+  "timezone": "Asia/Almaty",
+  "occupation": "student",
+  "work_status": "part_time",
+  "living_situation": "with_family",
+  "transport_mode": "bus",
+  "assets": {"laptop": true, "gym_membership": false},
+  "preferences": {"study_time": "morning", "workout_days": ["Tuesday", "Thursday"]},
+  "health_constraints": ["protect sleep"],
+  "privacy_settings": {"share_calendar": false, "store_health_notes": true}
+}

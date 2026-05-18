@@ -1,0 +1,3 @@
+Capstone project: ViceMe
+Student: Name LastName
+Description: Personal goal planning assistant with agent orchestration and life schedule awareness.

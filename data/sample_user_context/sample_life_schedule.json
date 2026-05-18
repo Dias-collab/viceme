@@ -1,0 +1,18 @@
+{
+  "user_id": "sample-user",
+  "schedule_name": "Default weekly schedule",
+  "timezone": "Asia/Almaty",
+  "weekday_blocks": [
+    {"title": "Classes", "category": "work", "start_time": "09:00", "end_time": "13:00", "is_fixed": true, "energy_level": 3, "location": "University", "notes": null},
+    {"title": "Part-time work", "category": "work", "start_time": "15:00", "end_time": "19:00", "is_fixed": true, "energy_level": 3, "location": "Office", "notes": null}
+  ],
+  "weekend_blocks": [],
+  "flexible_windows": [
+    {"title": "Study window", "category": "goal", "start_time": "10:00", "end_time": "12:00", "is_fixed": false, "energy_level": 4, "location": "Home", "notes": "Use for capstone work"}
+  ],
+  "total_sleep_minutes": 480,
+  "total_work_minutes": 420,
+  "total_free_minutes": 180,
+  "overload_threshold_minutes": 600,
+  "warnings": []
+}

@@ -1,0 +1,9 @@
+__pycache__/
+.pytest_cache/
+*.pyc
+backend/viceme.db
+backend/*.log
+backend/viceme_backend.egg-info/
+data/google_calendar_token.json
+data/chroma/
+.env
