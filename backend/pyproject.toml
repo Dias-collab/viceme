@@ -31,4 +31,6 @@ markers = [
   "usefulness: human-facing usefulness checks for the capstone goal",
   "memory_influence: verifies personal memory changes future planning",
   "product_evidence: the five high-signal demo tests",
+  "positive: normal user flow — expected behavior validation",
+  "negative: edge cases, adversarial inputs, and error handling validation",
 ]

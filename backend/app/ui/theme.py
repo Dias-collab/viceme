@@ -712,6 +712,7 @@ def render_app_sidebar() -> None:
             "traces": "Трассировка агентов",
             "memory": "Память",
             "monitoring": "Monitoring",
+            "tests": "Test Suite",
         },
         "EN": {
             "subtitle": "Adaptive day planning",
@@ -729,6 +730,7 @@ def render_app_sidebar() -> None:
             "traces": "Agent traces",
             "memory": "Memory",
             "monitoring": "Monitoring",
+            "tests": "Test Suite",
         },
     }
     with st.sidebar:
@@ -769,6 +771,7 @@ def render_app_sidebar() -> None:
         st.page_link("pages/5_agent_traces.py", label=t["traces"])
         st.page_link("pages/6_memory_life_tree.py", label=t["memory"])
         st.page_link("pages/10_monitoring.py", label=t["monitoring"])
+        st.page_link("pages/11_test_suite.py", label=t["tests"])
 
 
 def page_header(kicker: str, title: str, subtitle: str) -> None:
