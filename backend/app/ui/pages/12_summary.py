@@ -45,7 +45,7 @@ else:
 
 
 def _h(markup: str) -> None:
-    st.markdown(markup, unsafe_allow_html=True)
+    st.html(markup)
 
 
 def _record_payload(record) -> dict:
@@ -215,25 +215,31 @@ with right_col:
 st.write("")
 st.subheader(_t("AI Agent Pipeline", "Конвейер AI-агентов"))
 agents = [
-    ("Profile Agent", _t("Normalises user profile", "Нормализует профиль пользователя"), "✓"),
-    ("Life Schedule Agent", _t("Builds day template + free windows", "Строит шаблон дня и свободные окна"), "✓"),
-    ("Context Agent", _t("Weather + Calendar + City events (MCP)", "Погода + Календарь + События города (MCP)"), "✓"),
-    ("Feasibility Agent", _t("Overload risk + deadline realism", "Риск перегруза + реалистичность дедлайна"), "✓"),
-    ("Knowledge Agent", _t("RAG retrieval from knowledge base", "RAG-поиск по базе знаний"), "✓"),
-    ("Planning Agent", _t("Monthly / weekly / daily plan", "Месячный / недельный / дневной план"), "✓"),
-    ("Governance Agent", _t("Validates every schedule proposal", "Проверяет каждое предложение по расписанию"), "✓"),
-    ("Reflection Agent", _t("Adapts tomorrow from today's check-in", "Адаптирует план на завтра из чек-ина"), "✓"),
+    ("Profile Agent",       _t("Normalises user profile",              "Нормализует профиль пользователя"),        "✓"),
+    ("Life Schedule Agent", _t("Builds day template + free windows",   "Строит шаблон дня и свободные окна"),      "✓"),
+    ("Context Agent",       _t("Weather + Calendar + MCP",             "Погода + Календарь + MCP"),                "✓"),
+    ("Feasibility Agent",   _t("Overload risk + deadline realism",     "Риск перегруза + реалистичность"),         "✓"),
+    ("Knowledge Agent",     _t("RAG retrieval from knowledge base",    "RAG-поиск по базе знаний"),                "✓"),
+    ("Planning Agent",      _t("Monthly / weekly / daily plan",        "Месячный / недельный / дневной план"),     "✓"),
+    ("Governance Agent",    _t("Validates every schedule proposal",    "Проверяет каждое предложение"),            "✓"),
+    ("Reflection Agent",    _t("Adapts tomorrow from today's check-in","Адаптирует план на завтра из чек-ина"),    "✓"),
 ]
-grid_html = '<div class="vm-dashboard-grid" style="grid-template-columns:repeat(4,1fr);">'
-for name, role, status in agents:
-    grid_html += f"""
-    <div class="vm-insight-card" style="padding:0.7rem 0.85rem;">
-        <div class="vm-card-title" style="color:#35b779;">{status} {name}</div>
-        <div class="vm-card-note">{role}</div>
-    </div>
-    """
-grid_html += "</div>"
-_h(grid_html)
+cols = st.columns(4)
+for i, (name, role, status) in enumerate(agents):
+    with cols[i % 4]:
+        st.markdown(
+            f"""
+            <div style="background:rgba(255,255,255,0.88);border-radius:8px;padding:0.7rem 0.85rem;
+                        box-shadow:0 8px 24px rgba(21,32,43,0.07);margin-bottom:0.6rem;min-height:80px;">
+                <div style="color:#35b779;font-size:0.75rem;font-weight:700;
+                            letter-spacing:0.05em;text-transform:uppercase;margin-bottom:0.25rem;">
+                    {status} {name}
+                </div>
+                <div style="color:#637083;font-size:0.85rem;line-height:1.4;">{role}</div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
 
 # ── RAG + system info ──────────────────────────────────────────────────────────
 st.write("")
@@ -253,23 +259,28 @@ with rag_col:
         (_t("LLM provider", "LLM провайдер"), settings.llm_provider),
         (_t("LLM model", "LLM модель"), settings.ollama_model if settings.llm_provider == "ollama" else "—"),
     ]
-    _h(
-        '<div class="vm-soft-panel">'
-        + "".join(
-            f'<div class="vm-data-row"><span>{r[0]}</span><span class="vm-check">{r[1]}</span></div>'
-            for r in rows
-        )
-        + "</div>"
+    _PANEL = "background:rgba(255,255,255,0.88);border-radius:10px;padding:0.85rem 1rem;box-shadow:0 8px 24px rgba(21,32,43,0.07);"
+    _ROW   = "display:flex;justify-content:space-between;align-items:center;padding:0.32rem 0;border-bottom:1px solid #e8edf3;"
+    _BADGE = "background:#f0f4ff;color:#2563eb;font-size:0.78rem;font-weight:650;padding:0.18rem 0.55rem;border-radius:999px;"
+    rows_html = "".join(
+        f'<div style="{_ROW}"><span style="color:#637083;font-size:0.88rem;">{r[0]}</span>'
+        f'<span style="{_BADGE}">{r[1]}</span></div>'
+        for r in rows
     )
+    st.markdown(f'<div style="{_PANEL}">{rows_html}</div>', unsafe_allow_html=True)
 
 with mem_col:
     st.subheader(_t("Behavior Memory", "Поведенческая память"))
     if memories:
-        _h('<div class="vm-soft-panel">' + "".join(
-            f'<div class="vm-data-row"><span style="font-size:0.82rem;">{m.observation[:60]}…</span>'
-            f'<span class="vm-check">{m.category}</span></div>'
+        _PANEL = "background:rgba(255,255,255,0.88);border-radius:10px;padding:0.85rem 1rem;box-shadow:0 8px 24px rgba(21,32,43,0.07);"
+        _ROW   = "display:flex;justify-content:space-between;align-items:center;padding:0.32rem 0;border-bottom:1px solid #e8edf3;"
+        _BADGE = "background:#f0f4ff;color:#2563eb;font-size:0.78rem;font-weight:650;padding:0.18rem 0.55rem;border-radius:999px;"
+        mem_html = "".join(
+            f'<div style="{_ROW}"><span style="color:#15202b;font-size:0.82rem;">{m.observation[:60]}…</span>'
+            f'<span style="{_BADGE}">{m.category}</span></div>'
             for m in memories[:6]
-        ) + "</div>")
+        )
+        st.markdown(f'<div style="{_PANEL}">{mem_html}</div>', unsafe_allow_html=True)
     else:
         st.info(_t("No behavior patterns yet — complete a Daily Check-in to build memory.", "Паттернов пока нет — выполните чек-ин, чтобы накопить память."))
         st.page_link("pages/9_daily_check_in.py", label=_t("→ Daily Check-in", "→ Ежедневный чек-ин"))

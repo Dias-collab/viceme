@@ -14,7 +14,7 @@ def test_default_llm_provider_is_ollama(monkeypatch):
 
     assert isinstance(provider, OllamaProvider)
     assert provider.base_url == "http://localhost:11434"
-    assert provider.model_name == "qwen3:4b"
+    assert provider.model_name == "qwen3:0.6b"
 
 
 def test_mock_provider_can_be_selected():

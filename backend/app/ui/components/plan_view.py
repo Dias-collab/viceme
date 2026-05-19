@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import html
 import json
+import os
 from datetime import date, timedelta, time
 
 import streamlit as st
 
 from app.agents.context_agent import ContextAgent
 from app.agents.knowledge_agent import KnowledgeAgent
+from app.config import get_settings
 from app.db.repository import load_latest_plan, load_latest_profile, save_plan_payload
 from app.db.session import SessionLocal, init_db
 from app.llm.provider_factory import get_llm_provider
@@ -560,9 +562,9 @@ def render_plan_view() -> None:
             st.subheader(_t("Goal brief", "Кратко о цели"))
             goal = st.text_input(
                 _t("What should ViceMe help with?", "С чем должен помочь ViceMe?"),
-                value=st.session_state.get("current_goal", "Finish capstone project and prepare demo video"),
+                value=st.session_state.get("current_goal", "Learn Chinese from scratch to conversational level in 3 years"),
             )
-            category = st.selectbox("Category", ["Study", "Health", "Work", "Fitness", "Project", "Personal"], index=4)
+            category = st.selectbox("Category", ["Study", "Health", "Work", "Fitness", "Project", "Personal"], index=0)
             target_date = st.date_input(_t("Target date", "Дедлайн"))
             intensity = st.select_slider(
                 _t("Intensity", "Интенсивность"),
@@ -572,13 +574,18 @@ def render_plan_view() -> None:
             st.caption("Light - safer  |  Ambitious - faster, higher overload risk")
             minimum_result = st.text_area(
                 _t("Minimum acceptable result", "Минимально приемлемый результат"),
-                value=st.session_state.get("minimum_result", "working demo\nbasic tests\nREADME\nvideo link"),
+                value=st.session_state.get("minimum_result", "complete HSK1\nbasic conversations (100 phrases)\n300 characters"),
                 height=70,
             )
             success_criteria = st.text_area(
                 _t("Success criteria", "Критерии успеха"),
-                value=st.session_state.get("success_criteria", "app runs locally\ntests pass\nREADME complete\nvideo recorded\nsubmission txt prepared"),
+                value=st.session_state.get("success_criteria", "pass HSK2\nhave daily 30-min study habit\nhold basic conversation\n1000 characters\nwatch simple videos without subtitles"),
                 height=90,
+            )
+            use_mock_plan = st.checkbox(
+                _t("Use Mock LLM (instant, no Ollama needed)", "Mock LLM (мгновенно, Ollama не нужна)"),
+                value=True,
+                help=_t("Mock mode — agents run in <1 sec", "Mock-режим — агенты работают за <1 сек"),
             )
             generated = st.form_submit_button(
                 _t("Generate evidence-based plan", "Сгенерировать реалистичный план"),
@@ -591,10 +598,17 @@ def render_plan_view() -> None:
             st.session_state["success_criteria"] = success_criteria
             st.session_state["minimum_result"] = minimum_result
             st.session_state["target_date"] = target_date.isoformat()
+            if use_mock_plan:
+                os.environ["LLM_PROVIDER"] = "mock"
+                get_settings.cache_clear()
             if not user_id:
                 st.info("Demo mode: this plan will run locally under streamlit-demo-user.")
+            spinner_label = _t(
+                f"Running agents ({'mock' if use_mock_plan else 'ollama'})… {'instant' if use_mock_plan else 'may take 30–60 sec'}",
+                f"Запуск агентов ({'mock' if use_mock_plan else 'ollama'})… {'мгновенно' if use_mock_plan else 'может занять 30–60 сек'}",
+            )
             try:
-                with st.spinner("Running agents..."):
+                with st.spinner(spinner_label):
                     result, record_id = _generate_backend_plan(
                         user_id=active_user_id,
                         goal=goal,
@@ -611,10 +625,10 @@ def render_plan_view() -> None:
             except Exception as exc:
                 st.error(f"Could not generate plan: {exc}")
 
-    current_goal = st.session_state.get("current_goal", "Finish capstone project and prepare demo video")
-    target_date_value = st.session_state.get("target_date", (date.today() + timedelta(days=7)).isoformat())
-    success = st.session_state.get("success_criteria", "app runs locally\ntests pass\nREADME complete\nvideo recorded\nsubmission txt prepared")
-    minimum = st.session_state.get("minimum_result", "working demo\nbasic tests\nREADME\nvideo link")
+    current_goal = st.session_state.get("current_goal", "Learn Chinese from scratch to conversational level in 3 years")
+    target_date_value = st.session_state.get("target_date", (date.today() + timedelta(days=1095)).isoformat())
+    success = st.session_state.get("success_criteria", "pass HSK2\nhave daily 30-min study habit\nhold basic conversation\n1000 characters\nwatch simple videos without subtitles")
+    minimum = st.session_state.get("minimum_result", "complete HSK1\nbasic conversations (100 phrases)\n300 characters")
 
     capacity = backend_result.get("capacity", {}) if backend_result else {}
     feasibility = _feasibility_from_backend(backend_result, _feasibility(capacity, st.session_state.get("goal_intensity", "Balanced")))

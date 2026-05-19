@@ -6,6 +6,7 @@ from datetime import time
 import requests
 import streamlit as st
 
+from app.config import get_settings
 from app.db.repository import load_latest_life_schedule, load_latest_profile
 from app.db.session import SessionLocal, init_db
 from app.orchestrator.graph import run_phase2_life_schedule_flow
@@ -456,6 +457,7 @@ def render_schedule_view() -> None:
             }
             if use_mock:
                 os.environ["LLM_PROVIDER"] = "mock"
+                get_settings.cache_clear()
                 active_provider = "mock"
             else:
                 active_provider = llm_provider
