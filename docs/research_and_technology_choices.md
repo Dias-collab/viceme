@@ -16,17 +16,25 @@ SQLite is enough for a local capstone demo and requires no database server. SQLA
 
 ChromaDB is used for knowledge retrieval and personal memory retrieval. It supports the RAG requirement while remaining simple to run locally. The current embeddings are deterministic for reproducible tests; a production version can replace them behind the same abstraction.
 
-## Agent Workflow
+## Workflow Layering
 
-The backend uses specialized agents rather than one large function:
+The backend separates deterministic services from the AI/Agent layer.
 
-- Profile Agent validates and normalizes profile data.
-- Life Schedule Agent creates schedule blocks and warnings.
+Deterministic services:
+
+- Profile Service validates and normalizes profile data.
+- Life Schedule Service creates schedule blocks and warnings.
+- Capacity Calculator computes sleep, work, commute, free time, and overload signals.
+- Auth / Persistence Service handles login, SQLite, traces, memory, and metrics.
+
+AI / Agent layer:
+
 - Context Agent gathers weather, city, and calendar context.
 - Feasibility Agent scores goal realism, capacity fit, and overload risk.
 - Knowledge Agent retrieves citations from Chroma.
 - Planning Agent builds structured plans and schedule proposals.
 - Reflection Agent analyzes progress and creates memory updates.
+- Governance Agent validates proposals, applies low-risk changes, asks for confirmation, or rejects unsafe changes.
 
 The orchestrator passes a shared `AgentState` through the workflow. The older code field `vision` remains as a compatibility alias, but the demo-facing agent is Feasibility Agent because it does not analyze images.
 

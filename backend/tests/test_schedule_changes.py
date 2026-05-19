@@ -9,6 +9,7 @@ from app.orchestrator.schedule_changes import (
     remove_block,
     validate_proposal,
 )
+from app.agents.governance_agent import GovernanceAgent
 from app.schemas.life_schedule import LifeSchedule, ScheduleBlock
 
 
@@ -120,3 +121,49 @@ def test_reject_invalid_proposal():
     rejected = reject_invalid_proposal(schedule, proposal)
 
     assert rejected.status == "rejected"
+
+
+def test_governance_agent_applies_low_risk_and_audits_decision():
+    schedule = LifeSchedule(user_id="user-1", schedule_name="Tuesday", timezone="Asia/Almaty")
+    proposal = create_proposal(
+        agent_name="planning_agent",
+        change_type="add_block",
+        proposed_change={
+            "title": "Focus",
+            "category": "goal",
+            "start_time": "20:00",
+            "end_time": "20:30",
+        },
+        reason="Fits a free evening window.",
+        confidence=0.8,
+        risk_level="low",
+    )
+
+    decision = GovernanceAgent().review_proposal(schedule, proposal)
+
+    assert decision.decision == "applied"
+    assert decision.proposal.status == "applied"
+    assert decision.audit_decision["agent_name"] == "governance_agent"
+
+
+def test_governance_agent_requires_confirmation_for_high_risk():
+    schedule = LifeSchedule(
+        user_id="user-1",
+        schedule_name="Tuesday",
+        timezone="Asia/Almaty",
+        weekday_blocks=[ScheduleBlock(title="Work", category="work", start_time=time(9), end_time=time(17))],
+    )
+    proposal = create_proposal(
+        agent_name="planning_agent",
+        change_type="remove_block",
+        target_block_id="Work",
+        proposed_change={},
+        reason="Remove work to create time.",
+        confidence=0.5,
+        risk_level="high",
+    )
+
+    decision = GovernanceAgent().review_proposal(schedule, proposal)
+
+    assert decision.decision == "ask_user"
+    assert decision.schedule == schedule

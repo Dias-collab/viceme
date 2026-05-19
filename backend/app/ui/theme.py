@@ -600,6 +600,75 @@ def apply_theme() -> None:
             color: inherit !important;
         }
 
+        .stButton > button:disabled,
+        .stFormSubmitButton > button:disabled {
+            background: #e7edf5 !important;
+            border-color: #c7d2e2 !important;
+            color: #5f6d7f !important;
+            box-shadow: none !important;
+            opacity: 1 !important;
+        }
+
+        [data-testid="stTabs"] button,
+        [data-baseweb="tab"] {
+            background: #ffffff !important;
+            color: #263445 !important;
+            border: 1px solid #cfd9e5 !important;
+            border-radius: 8px !important;
+            margin-right: 0.35rem !important;
+            font-weight: 750 !important;
+        }
+
+        [data-testid="stTabs"] button[aria-selected="true"],
+        [data-baseweb="tab"][aria-selected="true"] {
+            background: #15202b !important;
+            color: #ffffff !important;
+            border-color: #15202b !important;
+        }
+
+        [data-testid="stTabs"] button *,
+        [data-baseweb="tab"] * {
+            color: inherit !important;
+        }
+
+        button[data-testid="stBaseButton-segmented_control"],
+        button[kind="segmented_control"] {
+            background: #ffffff !important;
+            border: 1px solid #cfd9e5 !important;
+            color: #2f3d4d !important;
+            box-shadow: none !important;
+        }
+
+        button[data-testid="stBaseButton-segmented_control"] *,
+        button[kind="segmented_control"] * {
+            color: #2f3d4d !important;
+        }
+
+        button[data-testid="stBaseButton-segmented_controlActive"],
+        button[kind="segmented_controlActive"] {
+            background: #2563eb !important;
+            border: 1px solid #2563eb !important;
+            color: #ffffff !important;
+            box-shadow: 0 10px 22px rgba(37, 99, 235, 0.2) !important;
+        }
+
+        button[data-testid="stBaseButton-segmented_controlActive"] *,
+        button[kind="segmented_controlActive"] * {
+            color: #ffffff !important;
+        }
+
+        header button,
+        [data-testid="stToolbar"] button {
+            background: rgba(255, 255, 255, 0.92) !important;
+            color: #15202b !important;
+            border-color: #cfd9e5 !important;
+        }
+
+        header button *,
+        [data-testid="stToolbar"] button * {
+            color: #15202b !important;
+        }
+
         [data-testid="stTextInput"] label,
         [data-testid="stNumberInput"] label,
         [data-testid="stTextArea"] label,
@@ -630,6 +699,31 @@ def apply_theme() -> None:
             background: #ffffff !important;
             border-color: #cfd9e5 !important;
             color: var(--vm-ink) !important;
+        }
+
+        [data-baseweb="popover"],
+        [data-baseweb="menu"] {
+            background: #ffffff !important;
+            color: #15202b !important;
+        }
+
+        [role="option"],
+        [role="listbox"] * {
+            color: #15202b !important;
+        }
+
+        [data-testid="stMarkdownContainer"],
+        [data-testid="stMarkdownContainer"] p,
+        [data-testid="stMarkdownContainer"] li,
+        [data-testid="stMarkdownContainer"] span {
+            color: inherit;
+        }
+
+        .vm-card,
+        .vm-soft-panel,
+        .vm-insight-card,
+        .vm-recommendation {
+            color: #15202b;
         }
 
         [data-testid="stTextInput"] input,
@@ -669,6 +763,59 @@ def apply_theme() -> None:
             color: #2f3d4d !important;
         }
 
+        /* ── Prevent white-on-white in native Streamlit widgets ─────── */
+        [data-testid="stMetricLabel"] p,
+        [data-testid="stMetricLabel"] div,
+        [data-testid="stMetricLabel"] span {
+            color: #637083 !important;
+        }
+
+        [data-testid="stMetricValue"] div,
+        [data-testid="stMetricValue"] span {
+            color: #15202b !important;
+        }
+
+        [data-testid="stCaptionContainer"] p,
+        [data-testid="stCaptionContainer"] span {
+            color: #637083 !important;
+        }
+
+        [data-testid="stCheckbox"] label p,
+        [data-testid="stCheckbox"] span {
+            color: #2f3d4d !important;
+        }
+
+        [data-testid="stWidgetLabel"] p,
+        [data-testid="stWidgetLabel"] label {
+            color: #2f3d4d !important;
+        }
+
+        /* Expander header text always readable */
+        [data-testid="stExpander"] summary p,
+        [data-testid="stExpander"] summary span {
+            color: #2f3d4d !important;
+        }
+
+        /* Page link text readable on light background */
+        [data-testid="stPageLink"] a,
+        [data-testid="stPageLink"] a p,
+        [data-testid="stPageLink"] a span {
+            color: #2563eb !important;
+        }
+
+        [data-testid="stSidebar"] [data-testid="stPageLink"] a,
+        [data-testid="stSidebar"] [data-testid="stPageLink"] a p,
+        [data-testid="stSidebar"] [data-testid="stPageLink"] a span {
+            color: rgba(255, 255, 255, 0.85) !important;
+        }
+
+        /* Select slider track value label */
+        [data-testid="stSlider"] [data-testid="stTickBarMin"],
+        [data-testid="stSlider"] [data-testid="stTickBarMax"],
+        [data-testid="stSlider"] p {
+            color: #637083 !important;
+        }
+
         @media (max-width: 760px) {
             .block-container {
                 padding-left: 1rem;
@@ -693,6 +840,61 @@ def apply_theme() -> None:
         unsafe_allow_html=True,
     )
     render_app_sidebar()
+    _render_agent_badge()
+
+
+def _render_agent_badge() -> None:
+    trace_result = st.session_state.get("latest_agent_trace_result") or {}
+    traces = trace_result.get("agent_traces") or []
+    if not traces:
+        return
+
+    last = traces[-1] if isinstance(traces[-1], dict) else {}
+    agent_name = str(last.get("name", "agent")).replace("_", " ").title()
+    output_raw = str(last.get("output", "") or "")
+    try:
+        import json as _json
+        parsed = _json.loads(output_raw)
+        summary = str(parsed.get("summary") or parsed.get("recommendation") or parsed.get("why_this_plan") or "")[:80]
+    except Exception:
+        summary = output_raw[:80]
+    if not summary:
+        summary = "Agent ran."
+    if len(summary) == 80:
+        summary += "…"
+
+    status = str(last.get("status", "ok"))
+    dot_color = "#35b779" if status == "ok" else "#e05d5d"
+
+    st.markdown(
+        f"""
+        <div id="vm-agent-badge" style="
+            position: fixed;
+            bottom: 1.4rem;
+            right: 1.4rem;
+            width: 240px;
+            background: rgba(20, 32, 43, 0.93);
+            color: #fff;
+            border-radius: 14px;
+            padding: 0.8rem 1rem;
+            box-shadow: 0 8px 32px rgba(0,0,0,0.28);
+            z-index: 99999;
+            font-size: 0.78rem;
+            backdrop-filter: blur(10px);
+            border: 1px solid rgba(255,255,255,0.08);
+            cursor: pointer;
+        " title="Latest agent decision" onclick="this.style.display='none'">
+            <div style="display:flex;align-items:center;gap:0.45rem;margin-bottom:0.3rem;">
+                <span style="width:7px;height:7px;border-radius:50%;background:{dot_color};display:inline-block;flex-shrink:0;"></span>
+                <span style="color:rgba(255,255,255,0.45);font-size:0.68rem;text-transform:uppercase;letter-spacing:0.06em;">Last agent</span>
+            </div>
+            <div style="font-weight:700;font-size:0.82rem;margin-bottom:0.2rem;color:#fff;">{agent_name}</div>
+            <div style="color:rgba(255,255,255,0.6);line-height:1.4;">{summary}</div>
+            <div style="color:rgba(255,255,255,0.25);font-size:0.65rem;margin-top:0.4rem;">click to dismiss</div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
 
 
 def app_language() -> str:
@@ -727,6 +929,7 @@ def render_app_sidebar() -> None:
             "memory": "Память",
             "monitoring": "Monitoring",
             "tests": "Test Suite",
+            "summary": "Итоговый отчёт",
         },
         "EN": {
             "subtitle": "Adaptive day planning",
@@ -745,6 +948,7 @@ def render_app_sidebar() -> None:
             "memory": "Memory",
             "monitoring": "Monitoring",
             "tests": "Test Suite",
+            "summary": "Session Summary",
         },
     }
     with st.sidebar:
@@ -786,6 +990,7 @@ def render_app_sidebar() -> None:
         st.page_link("pages/6_memory_life_tree.py", label=t["memory"])
         st.page_link("pages/10_monitoring.py", label=t["monitoring"])
         st.page_link("pages/11_test_suite.py", label=t["tests"])
+        st.page_link("pages/12_summary.py", label=t["summary"])
 
 
 def page_header(kicker: str, title: str, subtitle: str) -> None:

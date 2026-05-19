@@ -6,10 +6,9 @@ from datetime import time
 import streamlit as st
 
 from app.config import get_settings
-from app.db.repository import load_latest_profile, save_consent, save_profile
+from app.db.repository import load_latest_profile, save_profile
 from app.db.session import SessionLocal, init_db
 from app.schemas.profile import UserProfile
-from app.schemas.consent import Consent
 from app.ui.auth import current_user_id
 from app.ui.theme import app_language, metric_card
 
@@ -29,6 +28,46 @@ def _t(en: str, ru: str) -> str:
 
 def _safe_index(options: list[str], value: str | None, default: int = 0) -> int:
     return options.index(value) if value in options else default
+
+
+def _option_label(value: str) -> str:
+    if app_language() != "RU":
+        return value
+    labels = {
+        "Morning focus": "Утренний фокус",
+        "Afternoon focus": "Дневной фокус",
+        "Evening focus": "Вечерний фокус",
+        "Variable": "Плавающий режим",
+        "After lunch": "После обеда",
+        "After work": "После работы",
+        "Late evening": "Поздний вечер",
+        "Low": "Низкая",
+        "Medium": "Средняя",
+        "High": "Высокая",
+        "Overloaded": "Перегруз",
+        "Gentle": "Мягкий",
+        "Balanced": "Сбалансированный",
+        "Strict": "Строгий",
+        "Short blocks": "Короткие блоки",
+        "Medium blocks": "Средние блоки",
+        "Long blocks": "Длинные блоки",
+        "Move earlier": "Перенести раньше",
+        "Reduce scope": "Снизить объём",
+        "Split task": "Разбить задачу",
+        "Recovery first": "Сначала восстановление",
+        "Work": "Работа",
+        "Commute": "Дорога",
+        "Fatigue": "Усталость",
+        "Debt/stress": "Долги / стресс",
+        "Deadlines": "Дедлайны",
+        "Classes": "Занятия",
+        "Work shifts": "Смены",
+        "Sleep limits": "Ограничения сна",
+        "Low energy": "Низкая энергия",
+        "Stress": "Стресс",
+        "Family duties": "Семейные дела",
+    }
+    return labels.get(value, value)
 
 
 def _copy() -> dict[str, str]:
@@ -82,7 +121,7 @@ def _copy() -> dict[str, str]:
         "understood": _t("What ViceMe understood", "Что система поняла"),
         "impact": _t("How this changes the plan", "Как это изменит план"),
         "missing": _t("What is missing", "Чего не хватает"),
-        "ai_mode": _t("AI mode", "AI mode"),
+        "ai_mode": _t("AI mode", "Режим AI"),
         "summary": _t("Generated baseline summary", "Сформированный baseline"),
     }
 
@@ -124,13 +163,43 @@ def _baseline_summary(
         low_energy_rule = f"avoid heavy tasks during {low_energy_lower}"
 
     if app_language() == "RU":
+        workload_ru = {
+            "low": "низкую",
+            "medium": "среднюю",
+            "high": "высокую",
+            "overloaded": "перегруз",
+        }.get(workload_lower, workload_lower)
+        focus_ru = {
+            "morning focus": "утро",
+            "afternoon focus": "день",
+            "evening focus": "вечер",
+            "variable": "плавающее окно",
+        }.get(focus_lower, focus_lower)
+        low_energy_ru = {
+            "after lunch": "после обеда",
+            "after work": "после работы",
+            "late evening": "поздний вечер",
+            "variable": "плавающее окно",
+        }.get(low_energy_lower, low_energy_lower)
+        recovery_ru = {"low": "низкая", "medium": "средняя", "high": "высокая"}.get(recovery_lower, recovery_lower)
+        planning_ru = {
+            "gentle": "мягкий",
+            "balanced": "сбалансированный",
+            "strict": "строгий",
+        }.get(planning_lower, planning_lower)
+        recovery_rule_ru = {
+            "protect recovery blocks before adding extra tasks": "сначала защищать восстановление, потом добавлять задачи",
+            "add recovery after demanding work": "добавлять восстановление после сложной работы",
+            "use short breaks between demanding blocks": "ставить короткие паузы между сложными блоками",
+        }.get(recovery_rule, recovery_rule)
+        constraints_ru = constraints_text if constraints_text != "not specified" else "не указаны"
         return (
-            f"{name or 'Пользователь'} имеет нагрузку {workload_lower}; роли: {role_text}. "
-            f"Лучшее окно фокуса: {focus_lower}; окно спада энергии: {low_energy_lower}. "
+            f"{name or 'Пользователь'} имеет {workload_ru} нагрузку; роли: {role_text}. "
+            f"Лучшее окно фокуса: {focus_ru}; спад энергии чаще всего: {low_energy_ru}. "
             f"Система будет использовать рабочие блоки по {session_length} минут, соблюдать стиль планирования "
-            f"{planning_lower}, избегать тяжелых задач в период спада энергии, дробить крупные цели "
-            f"и учитывать ограничения: {constraints_text}. Потребность в восстановлении: {recovery_lower}; "
-            f"правило планирования: {recovery_rule}."
+            f"{planning_ru}, избегать тяжелых задач в период спада энергии, дробить крупные цели "
+            f"и учитывать ограничения: {constraints_ru}. Потребность в восстановлении: {recovery_ru}; "
+            f"правило планирования: {recovery_rule_ru}."
         )
     return (
         f"{name or 'The user'} has {workload_lower} workload and roles: {role_text}. "
@@ -231,19 +300,22 @@ def render_profile_form() -> None:
                 focus_window = st.selectbox(
                     text["focus"],
                     focus_windows,
-                index=_safe_index(focus_windows, str(prefs.get("energy_pattern", "Morning focus"))),
+                    index=_safe_index(focus_windows, str(prefs.get("energy_pattern", "Morning focus"))),
+                    format_func=_option_label,
                 )
             with low_col:
                 low_energy_window = st.selectbox(
                     text["low_energy"],
                     low_energy_windows,
                     index=_safe_index(low_energy_windows, str(prefs.get("low_energy_window", "After work")), default=1),
+                    format_func=_option_label,
                 )
             session_length = st.slider(text["session"], 15, 90, int(prefs.get("session_length", 35)), step=5)
             recovery_need = st.select_slider(
                 text["recovery"],
                 options=recovery_options,
                 value=str(prefs.get("recovery_need", "Medium")),
+                format_func=_option_label,
             )
 
             st.markdown(f"**{text['load']}**")
@@ -252,12 +324,14 @@ def render_profile_form() -> None:
                 options=workload_options,
                 value=str(prefs.get("workload", "Medium")),
                 help=text["workload_help"],
+                format_func=_option_label,
             )
             st.caption(text["workload_help"])
             plan_breakers = st.multiselect(
                 text["breaks"],
                 ["Work", "Commute", "Fatigue", "Debt/stress", "Deadlines", "Classes", "Work shifts", "Sleep limits", "Low energy", "Stress", "Family duties"],
                 default=prefs.get("plan_breakers", prefs.get("quick_constraints", ["Work", "Commute", "Fatigue", "Debt/stress", "Deadlines"])),
+                format_func=_option_label,
             )
             deadlines = st.text_area(
                 text["deadlines"],
@@ -281,23 +355,26 @@ def render_profile_form() -> None:
                     text["planning_style"],
                     options=planning_options,
                     value=str(prefs.get("strictness", "Balanced")),
+                    format_func=_option_label,
                 )
             with block_col:
                 block_style = st.selectbox(
                     text["block_style"],
                     block_options,
                     index=_safe_index(block_options, str(prefs.get("block_style", "Short blocks"))),
+                    format_func=_option_label,
                 )
             failure_response = st.selectbox(
                 text["failure"],
                 failure_options,
                 index=_safe_index(failure_options, str(prefs.get("failure_response", "Reduce scope")), default=1),
+                format_func=_option_label,
             )
-            st.markdown("**Consent**")
-            consent_local_storage = st.checkbox(
-                "Store profile, schedule, and goals locally",
-                value=True,
-                help="Required for local SQLite persistence in the MVP.",
+            st.caption(
+                _t(
+                    "Demo mode: profile data is stored locally after sign-in.",
+                    "Demo mode: после входа профиль сохраняется локально.",
+                )
             )
 
             save_clicked = st.form_submit_button(text["save"], use_container_width=True)
@@ -368,14 +445,6 @@ def render_profile_form() -> None:
                 db = SessionLocal()
                 try:
                     record = save_profile(db, profile, user_id=user_id)
-                    save_consent(
-                        db,
-                        Consent(
-                            user_id=user_id,
-                            consent_type="local_profile_schedule_goal_storage",
-                            granted=bool(consent_local_storage),
-                        ),
-                    )
                     record_id = record.id
                 finally:
                     db.close()
@@ -400,17 +469,20 @@ def render_profile_form() -> None:
         st.write("")
 
         understood = [
-            _t(f"Best focus window: {focus_window}", f"Лучшее окно фокуса: {focus_window}"),
+            _t(f"Best focus window: {focus_window}", f"Лучшее окно фокуса: {_option_label(focus_window)}"),
             _t(f"Preferred block: {session_length} minutes", f"Предпочтительный блок: {session_length} минут"),
-            _t(f"Recovery need: {recovery_need}", f"Потребность в восстановлении: {recovery_need}"),
-            _t(f"Workload: {workload}", f"Загрузка: {workload}"),
-            _t(f"Plan breaker: {', '.join(plan_breakers) if plan_breakers else 'not specified'}", f"Что ломает планы: {', '.join(plan_breakers) if plan_breakers else 'не указано'}"),
+            _t(f"Recovery need: {recovery_need}", f"Потребность в восстановлении: {_option_label(recovery_need)}"),
+            _t(f"Workload: {workload}", f"Загрузка: {_option_label(workload)}"),
+            _t(
+                f"Plan breaker: {', '.join(plan_breakers) if plan_breakers else 'not specified'}",
+                f"Что ломает планы: {', '.join(_option_label(item) for item in plan_breakers) if plan_breakers else 'не указано'}",
+            ),
         ]
         _render_html(
             f"""
             <div class="vm-soft-panel">
                 <div class="vm-card-title">{html.escape(text["understood"])}</div>
-                {''.join(f'<div class="vm-data-row"><span>{html.escape(item)}</span><span class="vm-check">signal</span></div>' for item in understood)}
+                {''.join(f'<div class="vm-data-row"><span>{html.escape(item)}</span><span class="vm-check">{html.escape(_t("signal", "сигнал"))}</span></div>' for item in understood)}
             </div>
             """
         )
@@ -426,7 +498,7 @@ def render_profile_form() -> None:
             f"""
             <div class="vm-soft-panel">
                 <div class="vm-card-title">{html.escape(text["impact"])}</div>
-                {''.join(f'<div class="vm-data-row"><span>{html.escape(item)}</span><span class="vm-check">rule</span></div>' for item in impact_items)}
+                {''.join(f'<div class="vm-data-row"><span>{html.escape(item)}</span><span class="vm-check">{html.escape(_t("rule", "правило"))}</span></div>' for item in impact_items)}
             </div>
             """
         )
@@ -436,7 +508,7 @@ def render_profile_form() -> None:
             f"""
             <div class="vm-soft-panel">
                 <div class="vm-card-title">{html.escape(text["missing"])}</div>
-                {''.join(f'<div class="vm-data-row"><span>{html.escape(item)}</span><span class="vm-status vm-status-warn">open</span></div>' for item in missing)}
+                {''.join(f'<div class="vm-data-row"><span>{html.escape(item)}</span><span class="vm-status vm-status-warn">{html.escape(_t("open", "открыто"))}</span></div>' for item in missing)}
             </div>
             """
         )
@@ -445,7 +517,7 @@ def render_profile_form() -> None:
 
     st.subheader(text["system"])
     summary = st.session_state.get("profile_baseline_summary") or baseline
-    if "???" in str(summary):
+    if "???" in str(summary) or "Р" in str(summary) or "СЃ" in str(summary):
         summary = baseline
         st.session_state["profile_baseline_summary"] = baseline
     _render_html(

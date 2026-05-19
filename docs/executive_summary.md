@@ -45,13 +45,13 @@ The system never gives generic advice. Every output is tied to what the user's s
 
 | Decision | Rationale |
 |----------|-----------|
-| Multi-agent orchestration (7 agents) | Separates concerns; each agent has one job and is independently testable |
+| Six-agent orchestration + deterministic services | Profile, schedule, capacity, auth, and persistence stay deterministic; Context, Feasibility, Knowledge, Planning, Reflection, and Governance handle reasoning and decisions |
 | Shared `AgentState` object | All agents read from and write to one state; no hidden coupling between modules |
 | LLM as reasoning layer, not controller | Hard safety rules (sleep < 6.5h → reject) cannot be overridden by the model |
 | RAG over ChromaDB | Grounds planning advice in cited documents; reduces hallucination risk |
 | MCP for external data | Weather and city activities fetched via the official Model Context Protocol over stdio |
 | Mock LLM provider | System runs and passes all tests without any API key; deterministic for CI |
-| Schedule change proposals | Agents propose changes, orchestrator validates risk, user confirms high-risk ones |
+| Schedule change proposals | Agents propose changes, Governance Agent validates risk, user confirms high-risk ones |
 
 ---
 

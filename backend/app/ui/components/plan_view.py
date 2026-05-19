@@ -271,11 +271,11 @@ def _feasibility_from_backend(result: dict | None, fallback: dict) -> dict:
     }
 
 
-def _daily_items(planning: dict) -> list[str]:
+def _daily_items_all(planning: dict) -> tuple[list[str], list[str]]:
     daily = planning.get("daily_plan", {})
     if isinstance(daily, dict):
-        return daily.get("minimum", []) + daily.get("normal", [])[:1]
-    return []
+        return daily.get("minimum", []), daily.get("normal", [])
+    return [], []
 
 
 def _today_actions(result: dict, goal: str) -> list[tuple[str, str, str]]:
@@ -303,66 +303,89 @@ def _today_actions(result: dict, goal: str) -> list[tuple[str, str, str]]:
     ]
 
 
+def _week_view_html(result: dict, today_actions: list[tuple[str, str, str]], weekly: list[str]) -> str:
+    schedule = result.get("schedule", {}) if isinstance(result.get("schedule"), dict) else {}
+    blocks = schedule.get("weekday_blocks", [])
+    work_block = next((b for b in blocks if str(b.get("category", "")).lower() == "work"), None)
+    work_str = ""
+    if work_block:
+        work_str = f"{work_block.get('start_time','09:00')}-{work_block.get('end_time','18:00')} Work"
+    else:
+        work_str = "09:00-18:00 Work"
+    goal_slot = f"{today_actions[0][0]} Goal"
+    days = [
+        ("Mon", work_str, goal_slot, weekly[0] if len(weekly) > 0 else "Focus session"),
+        ("Tue", work_str, goal_slot, weekly[1] if len(weekly) > 1 else "Progress block"),
+        ("Wed", work_str, goal_slot, weekly[2] if len(weekly) > 2 else "Review + adjust"),
+        ("Thu", work_str, goal_slot, weekly[0] if weekly else "Focus session"),
+        ("Fri", work_str, goal_slot, weekly[1] if len(weekly) > 1 else "Weekly review"),
+        ("Sat", "Free day", today_actions[0][0] + " Light review", weekly[2] if len(weekly) > 2 else "Optional"),
+        ("Sun", "Free day", "Rest / prep", "Prepare for next week"),
+    ]
+    rows = ""
+    for day, fixed, goal, task in days:
+        is_weekend = day in ("Sat", "Sun")
+        bg = "#1e1e2e" if not is_weekend else "#16162a"
+        rows += f"""
+        <div style="display:grid;grid-template-columns:42px 1fr 1fr 1fr;gap:6px;padding:6px 8px;
+                    background:{bg};border-radius:6px;margin-bottom:4px;align-items:center;">
+            <span style="font-size:0.78rem;font-weight:700;color:#a0a0c0;">{html.escape(day)}</span>
+            <span style="font-size:0.75rem;color:#7070a0;">{html.escape(fixed)}</span>
+            <span style="font-size:0.75rem;color:#35b779;font-weight:600;">{html.escape(goal)}</span>
+            <span style="font-size:0.74rem;color:#c0c0e0;">{html.escape(task)}</span>
+        </div>
+        """
+    header = f"""
+    <div style="display:grid;grid-template-columns:42px 1fr 1fr 1fr;gap:6px;padding:4px 8px;margin-bottom:2px;">
+        <span></span>
+        <span style="font-size:0.72rem;color:#606080;text-transform:uppercase;">Fixed</span>
+        <span style="font-size:0.72rem;color:#35b779;text-transform:uppercase;">Goal slot</span>
+        <span style="font-size:0.72rem;color:#606080;text-transform:uppercase;">Task</span>
+    </div>
+    """
+    return f'<div style="margin:8px 0;">{header}{rows}</div>'
+
+
 def _render_generated_plan(result: dict, goal: str, target_date: str, success_criteria: str, minimum_result: str, feasibility: dict) -> None:
     planning = result.get("planning", {})
     feasibility_payload = (result.get("feasibility") or {}).get("feasibility", {})
-    warnings = [*result.get("warnings", []), *result.get("feasibility", {}).get("warnings", []), *planning.get("risks", [])]
+
+    # Deduplicate warnings from all three sources
+    raw_warnings = [*result.get("warnings", []), *result.get("feasibility", {}).get("warnings", []), *planning.get("risks", [])]
+    warnings = list(dict.fromkeys(str(w) for w in raw_warnings))
+
     monthly = planning.get("monthly_plan", [])
     weekly = planning.get("weekly_plan", [])
-    daily_items = _daily_items(planning)
+    min_items, normal_items = _daily_items_all(planning)
     today_actions = _today_actions(result, goal)
     why = planning.get("why_this_plan") or feasibility_payload.get("reasoning") or "The plan uses real schedule windows, capacity, RAG sources, and safety constraints."
     strategy = str(why)
+
+    # Header panel
     _render_html(
         f"""
         <div class="vm-soft-panel">
-            <div class="vm-card-title">Generated Goal Plan</div>
-            <div class="vm-card-value" style="font-size:1.35rem;">{html.escape(goal)}</div>
-            <div class="vm-card-note">Deadline: {html.escape(target_date)} | Feasibility: {html.escape(str(feasibility["risk"]))} ({feasibility["score"]}%)</div>
-            <div class="vm-section-label">Decision rationale</div>
-            <div class="vm-card-note">{html.escape(strategy)}</div>
+            <div class="vm-card-title">{html.escape(goal)}</div>
+            <div class="vm-card-note">Deadline: {html.escape(target_date)} &nbsp;|&nbsp; {html.escape(str(feasibility["risk"]))} risk ({feasibility["score"]}%)</div>
+            <div class="vm-section-label">Strategy</div>
+            <div class="vm-card-note">{html.escape(strategy[:280])}{"..." if len(strategy) > 280 else ""}</div>
         </div>
         """
     )
-    _render_html(
-        """
-        <div class="vm-soft-panel">
-            <div class="vm-card-title">Generated with LLM reasoning</div>
-            <div class="vm-card-note">
-                Profile, schedule capacity, context, RAG citations, personal memory and feasibility are passed into Planning Agent.
-                Safety rules still enforce sleep, overload, and proposal validation.
-            </div>
-        </div>
-        """
-    )
+
+    # Today's next action (most prominent)
     _render_html(
         f"""
         <div class="vm-recommendation">
             <div class="vm-card-title">Today&apos;s Next Action</div>
-            <div class="vm-card-value" style="font-size:1.3rem;">{html.escape(today_actions[0][0])} - {html.escape(today_actions[0][1])}</div>
+            <div class="vm-card-value" style="font-size:1.2rem;">{html.escape(today_actions[0][0])} &mdash; {html.escape(today_actions[0][1])}</div>
             <div class="vm-card-note">{html.escape(today_actions[0][2])}</div>
         </div>
         """
     )
-    _render_html(
-        '<div class="vm-dashboard-grid">'
-        + f"""
-        <div class="vm-insight-card">
-            <div class="vm-card-title">This month</div>
-            <div class="vm-card-note">{html.escape(str(monthly[0] if monthly else strategy))}</div>
-        </div>
-        <div class="vm-insight-card">
-            <div class="vm-card-title">This week plan</div>
-            <div class="vm-card-note">{html.escape(str(weekly[0] if weekly else minimum_result))}</div>
-        </div>
-        <div class="vm-insight-card">
-            <div class="vm-card-title">Today</div>
-            <div class="vm-card-note">{html.escape(str(daily_items[0] if daily_items else today_actions[0][1]))}</div>
-        </div>
-        </div>
-        """
-    )
-    st.subheader("Today's schedule")
+
+    # Today's full schedule blocks
+    st.caption(_t("Today's time blocks", "Блоки на сегодня"))
     for slot, title, note in today_actions:
         _render_html(
             f"""
@@ -372,18 +395,63 @@ def _render_generated_plan(result: dict, goal: str, target_date: str, success_cr
             </div>
             """
         )
-    st.subheader("Success criteria")
-    criteria = [item.strip("- ").strip() for item in success_criteria.splitlines() if item.strip()] or [minimum_result]
-    for item in criteria:
-        st.markdown(f"- {html.escape(item)}")
-    st.subheader("Warnings")
+
+    # Daily plan: minimum vs normal mode
+    st.caption(_t("Daily plan", "Дневной план"))
+    daily_tab1, daily_tab2 = st.tabs([_t("Minimum (realistic)", "Минимум (реалистично)"), _t("Normal (full)", "Нормальный (полный)")])
+    with daily_tab1:
+        if min_items:
+            for item in min_items:
+                st.markdown(f"- {item}")
+        else:
+            st.markdown(f"- {today_actions[0][1]}")
+    with daily_tab2:
+        if normal_items:
+            for item in normal_items:
+                st.markdown(f"- {item}")
+        else:
+            st.markdown(f"- {today_actions[0][1]}\n- {today_actions[1][1]}")
+
+    # Week view
+    st.caption(_t("Week schedule (repeating template)", "Расписание на неделю (шаблон)"))
+    _render_html(_week_view_html(result, today_actions, weekly))
+
+    # Weekly plan tasks
+    if weekly:
+        _render_html(
+            '<div class="vm-soft-panel" style="padding:8px 12px;">'
+            f'<div class="vm-card-title">{_t("This week — tasks", "На этой неделе — задачи")}</div>'
+            + "".join(f'<div class="vm-card-note" style="margin:3px 0;">&#9642; {html.escape(str(item))}</div>' for item in weekly)
+            + "</div>"
+        )
+
+    # Monthly milestones
+    if monthly:
+        _render_html(
+            '<div class="vm-soft-panel" style="padding:8px 12px;">'
+            f'<div class="vm-card-title">{_t("This month — milestones", "В этом месяце — вехи")}</div>'
+            + "".join(
+                f'<div style="display:flex;gap:8px;align-items:baseline;margin:4px 0;">'
+                f'<span style="color:#7c5cfc;font-weight:700;min-width:22px;">{i}.</span>'
+                f'<span class="vm-card-note" style="margin:0;">{html.escape(str(item))}</span>'
+                f'</div>'
+                for i, item in enumerate(monthly, start=1)
+            )
+            + "</div>"
+        )
+
     if warnings:
-        for warning in warnings:
-            st.warning(str(warning))
+        with st.expander(f"Warnings ({len(warnings)})", expanded=False):
+            for warning in warnings:
+                st.warning(str(warning))
     else:
-        st.warning("Do not attempt to finish all pages today. Fixed load is high; keep one short focus block and recovery.")
-    with st.expander("Show full monthly / weekly / daily plan"):
+        st.info(_t(
+            "No overload warnings. Keep one short focus block and a recovery buffer.",
+            "Предупреждений о перегрузке нет. Держи один короткий блок работы и буфер восстановления."
+        ))
+    with st.expander(_t("Full plan JSON", "Полный план (JSON)")):
         st.json(planning)
+
 
 def _proposal_rows(result: dict) -> list[dict]:
     proposals = result.get("schedule_change_proposals", [])
@@ -415,29 +483,28 @@ def _proposal_rows(result: dict) -> list[dict]:
 
 
 def _render_proposals(result: dict) -> None:
-    st.subheader(_t("Schedule Proposals", "Предложения по расписанию"))
-    for index, proposal in enumerate(_proposal_rows(result), start=1):
-        _render_html(
-            f"""
-            <div class="vm-soft-panel">
-                <div class="vm-card-title">Proposal {index}</div>
-                <div class="vm-card-value" style="font-size:1.08rem;">{html.escape(str(proposal["title"]))}</div>
-                <div class="vm-card-note">Risk: {html.escape(str(proposal["risk"]).title())} | Status: {html.escape(str(proposal["status"]))}</div>
-                <div class="vm-card-note">{html.escape(str(proposal["reason"]))}</div>
-            </div>
-            """
-        )
-        if proposal["status"] == "Waiting for confirmation":
-            col_a, col_b = st.columns(2)
-            with col_a:
-                if st.button(_t("Approve", "Approve"), key=f"approve_{index}", use_container_width=True):
-                    st.session_state[f"proposal_{index}_decision"] = "approved"
-            with col_b:
-                if st.button(_t("Reject", "Reject"), key=f"reject_{index}", use_container_width=True):
-                    st.session_state[f"proposal_{index}_decision"] = "rejected"
-            decision = st.session_state.get(f"proposal_{index}_decision")
-            if decision:
-                st.info(f"Decision: {decision}")
+    with st.expander(_t("Schedule Proposals", "Предложения по расписанию"), expanded=True):
+        for index, proposal in enumerate(_proposal_rows(result), start=1):
+            _render_html(
+                f"""
+                <div class="vm-soft-panel" style="padding:8px 12px;">
+                    <div class="vm-card-title">Proposal {index}: {html.escape(str(proposal["title"]))}</div>
+                    <div class="vm-card-note">Risk: {html.escape(str(proposal["risk"]).title())} | {html.escape(str(proposal["status"]))}</div>
+                    <div class="vm-card-note">{html.escape(str(proposal["reason"]))}</div>
+                </div>
+                """
+            )
+            if proposal["status"] == "Waiting for confirmation":
+                col_a, col_b = st.columns(2)
+                with col_a:
+                    if st.button(_t("Approve", "Approve"), key=f"approve_{index}", use_container_width=True):
+                        st.session_state[f"proposal_{index}_decision"] = "approved"
+                with col_b:
+                    if st.button(_t("Reject", "Reject"), key=f"reject_{index}", use_container_width=True):
+                        st.session_state[f"proposal_{index}_decision"] = "rejected"
+                decision = st.session_state.get(f"proposal_{index}_decision")
+                if decision:
+                    st.info(f"Decision: {decision}")
 
 
 def _render_used_from(profile: dict, context: dict, knowledge: dict, capacity: dict) -> None:
@@ -446,12 +513,12 @@ def _render_used_from(profile: dict, context: dict, knowledge: dict, capacity: d
     calendar = context.get("calendar", {})
     citations = knowledge.get("citations", [])
     items = [
-        ("Profile", f"{prefs.get('energy_pattern', 'Morning focus')}, {prefs.get('session_length', 35)}-minute sessions, {prefs.get('recovery_need', 'Medium')} recovery"),
-        ("Schedule", f"20:00-21:00 free window, {capacity.get('daily_capacity_minutes', 90)}m daily capacity"),
-        ("Context", f"{weather.get('condition', 'Rain')} -> indoor planning, Calendar -> {len(calendar.get('busy_slots', []))} busy / {len(calendar.get('available_slots', []))} free"),
-        ("Knowledge", ", ".join(str(c.get("source", "")) for c in citations[:3]) or "habit building, small sessions, adjust failed habits"),
+        ("Profile", f"{prefs.get('energy_pattern', 'Morning focus')}, {prefs.get('session_length', 35)}-min sessions"),
+        ("Schedule", f"{capacity.get('daily_capacity_minutes', 90)}m daily capacity"),
+        ("Context", f"{weather.get('condition', 'Rain')} | {len(calendar.get('busy_slots', []))} busy slots"),
+        ("Knowledge", ", ".join(str(c.get("source", "")) for c in citations[:2]) or "habit building, small sessions"),
     ]
-    st.subheader(_t("Used from...", "Использовано из..."))
+    st.caption(_t("Used from...", "Использовано из..."))
     _render_html(
         '<div class="vm-dashboard-grid">'
         + "".join(
@@ -483,33 +550,38 @@ def render_plan_view() -> None:
             db.close()
 
     backend_result = st.session_state.get("backend_plan_result") or _latest_backend_plan_payload(latest_plan)
-    top_left, top_right = st.columns([1.18, 0.82])
-    with top_left:
+
+    form_col, info_col, result_col = st.columns([1.0, 1.0, 1.5])
+
+    with form_col:
         with st.form("goal_plan"):
             st.subheader(_t("Goal brief", "Кратко о цели"))
             goal = st.text_input(
                 _t("What should ViceMe help with?", "С чем должен помочь ViceMe?"),
                 value=st.session_state.get("current_goal", "Finish capstone project and prepare demo video"),
             )
-            category = st.selectbox("Goal Category", ["Study", "Health", "Work", "Fitness", "Project", "Personal"], index=4)
+            category = st.selectbox("Category", ["Study", "Health", "Work", "Fitness", "Project", "Personal"], index=4)
             target_date = st.date_input(_t("Target date", "Дедлайн"))
             intensity = st.select_slider(
-                _t("Planning intensity", "Интенсивность плана"),
+                _t("Intensity", "Интенсивность"),
                 options=["Light", "Balanced", "Ambitious"],
                 value=st.session_state.get("goal_intensity", "Balanced"),
             )
-            st.caption("Light - safer, easier to maintain | Ambitious - faster, higher overload risk")
+            st.caption("Light - safer  |  Ambitious - faster, higher overload risk")
             minimum_result = st.text_area(
                 _t("Minimum acceptable result", "Минимально приемлемый результат"),
                 value=st.session_state.get("minimum_result", "working demo\nbasic tests\nREADME\nvideo link"),
-                height=80,
+                height=70,
             )
             success_criteria = st.text_area(
                 _t("Success criteria", "Критерии успеха"),
                 value=st.session_state.get("success_criteria", "app runs locally\ntests pass\nREADME complete\nvideo recorded\nsubmission txt prepared"),
-                height=110,
+                height=90,
             )
-            generated = st.form_submit_button(_t("Generate evidence-based plan", "Сгенерировать реалистичный план"), use_container_width=True)
+            generated = st.form_submit_button(
+                _t("Generate evidence-based plan", "Сгенерировать реалистичный план"),
+                use_container_width=True,
+            )
 
         if generated:
             st.session_state["current_goal"] = goal
@@ -521,33 +593,62 @@ def render_plan_view() -> None:
                 st.error(_t("Login first to save the plan.", "Войдите, чтобы сохранить план."))
             else:
                 try:
-                    result, record_id = _generate_backend_plan(
-                        user_id=user_id,
-                        goal=goal,
-                        target_date=target_date.isoformat(),
-                        intensity=intensity,
-                        success_criteria=success_criteria,
-                        minimum_result=minimum_result,
-                        category=category,
-                    )
+                    with st.spinner(_t("Running agents...", "Запускаю агентов...")):
+                        result, record_id = _generate_backend_plan(
+                            user_id=user_id,
+                            goal=goal,
+                            target_date=target_date.isoformat(),
+                            intensity=intensity,
+                            success_criteria=success_criteria,
+                            minimum_result=minimum_result,
+                            category=category,
+                        )
                     st.session_state["backend_plan_result"] = result
                     st.session_state["latest_agent_trace_result"] = result
                     backend_result = result
-                    st.success(_t(f"Plan saved as record #{record_id}.", f"План сохранен как запись #{record_id}."))
+                    st.success(_t(f"Plan saved #{record_id}.", f"План #{record_id} сохранен."))
                 except Exception as exc:
                     st.error(f"Could not generate plan: {exc}")
 
+    current_goal = st.session_state.get("current_goal", "Finish capstone project and prepare demo video")
+    target_date_value = st.session_state.get("target_date", (date.today() + timedelta(days=7)).isoformat())
+    success = st.session_state.get("success_criteria", "app runs locally\ntests pass\nREADME complete\nvideo recorded\nsubmission txt prepared")
+    minimum = st.session_state.get("minimum_result", "working demo\nbasic tests\nREADME\nvideo link")
+
     capacity = backend_result.get("capacity", {}) if backend_result else {}
     feasibility = _feasibility_from_backend(backend_result, _feasibility(capacity, st.session_state.get("goal_intensity", "Balanced")))
-    with top_right:
-        st.subheader("Goal Feasibility")
+
+    if backend_result:
+        knowledge_payload = backend_result.get("knowledge", {}) or {}
+        context_payload = backend_result.get("context", {}) or {}
+        raw_context = backend_result.get("context", {}).get("context_agent_output")
+        if isinstance(raw_context, str):
+            try:
+                context_payload = json.loads(raw_context)
+            except json.JSONDecodeError:
+                pass
+    else:
+        context_payload = _retrieve_context(current_goal, target_date_value)
+        knowledge_payload = _retrieve_knowledge(current_goal)
+
+    weather = context_payload.get("weather", {})
+    calendar = context_payload.get("calendar", {})
+    city_recommendations = context_payload.get("city_recommendations", [])
+    citations = knowledge_payload.get("citations", [])
+    knowledge_summary = _t(
+        "The plan uses habit-building principles: make the first action small, tie the habit to an existing routine, and adjust when repeated failure appears.",
+        "План использует принципы привычек: первое действие должно быть маленьким, привычку лучше привязать к существующей рутине, а при повторном срыве план нужно менять.",
+    )
+
+    with info_col:
+        st.subheader(_t("Feasibility", "Реализуемость"))
         metric_card("Score", f"{feasibility['score']}%", f"Risk: {feasibility['risk']}")
         _render_html(
             f"""
-            <div class="vm-soft-panel">
-                <div class="vm-card-title">Main risk</div>
+            <div class="vm-soft-panel" style="padding:8px 12px;">
+                <div class="vm-card-title">{_t("Main risk", "Главный риск")}</div>
                 <div class="vm-card-note">{html.escape(feasibility["main_risk"])}</div>
-                <div class="vm-section-label">Recommendation</div>
+                <div class="vm-section-label">{_t("Recommendation", "Рекомендация")}</div>
                 <div class="vm-card-note">{html.escape(feasibility["recommendation"])}</div>
             </div>
             """
@@ -562,96 +663,88 @@ def render_plan_view() -> None:
             '</div>'
         )
 
-    current_goal = st.session_state.get("current_goal", "Finish capstone project and prepare demo video")
-    target_date_value = st.session_state.get("target_date", (date.today() + timedelta(days=7)).isoformat())
-    success = st.session_state.get("success_criteria", "app runs locally\ntests pass\nREADME complete\nvideo recorded\nsubmission txt prepared")
-    minimum = st.session_state.get("minimum_result", "working demo\nbasic tests\nREADME\nvideo link")
-    if backend_result:
-        knowledge_payload = backend_result.get("knowledge", {}) or {}
-        context_payload = backend_result.get("context", {}) or {}
-        raw_context = backend_result.get("context", {}).get("context_agent_output")
-        if isinstance(raw_context, str):
-            try:
-                context_payload = json.loads(raw_context)
-            except json.JSONDecodeError:
-                pass
-    else:
-        context_payload = _retrieve_context(current_goal, target_date_value)
-        knowledge_payload = _retrieve_knowledge(current_goal)
+        st.subheader(_t("External Context", "Внешний контекст"))
+        _render_html(
+            '<div class="vm-dashboard-grid">'
+            + f"""
+            <div class="vm-insight-card">
+                <div class="vm-card-title">Weather</div>
+                <div class="vm-card-note">{html.escape(str(weather.get("condition", "Rain")).title())}, {html.escape(str(weather.get("temperature_c", 15)))}&#176;C</div>
+            </div>
+            <div class="vm-insight-card">
+                <div class="vm-card-title">Calendar</div>
+                <div class="vm-card-note">{len(calendar.get("busy_slots", []))} busy / {len(calendar.get("available_slots", []))} free</div>
+            </div>
+            <div class="vm-insight-card">
+                <div class="vm-card-title">City Activities (MCP)</div>
+                <div class="vm-card-note">{len(city_recommendations)} {_t("activities found", "активностей найдено")}</div>
+            </div>
+            </div>
+            """
+        )
+        if city_recommendations:
+            with st.expander(_t("Show activities", "Показать активности")):
+                for item in city_recommendations:
+                    st.markdown(
+                        f"- **{html.escape(str(item.get('title', 'Activity')))}** "
+                        f"({html.escape(str(item.get('type', 'context')))}) — "
+                        f"{html.escape(str(item.get('reason', '')))}"
+                    )
+                    if item.get("url"):
+                        st.caption(str(item["url"]))
 
-    if backend_result:
-        _render_generated_plan(backend_result, current_goal, target_date_value, success, minimum, feasibility)
-        _render_proposals(backend_result)
-        _render_used_from(latest_profile_payload, context_payload, knowledge_payload, capacity)
-    else:
-        st.info(_t("Generate a plan to see the goal plan, next action, and schedule proposals.", "Сгенерируйте план, чтобы увидеть next action и предложения по расписанию."))
+        st.subheader(_t("Knowledge", "Знания"))
+        _render_html(f'<div class="vm-soft-panel"><div class="vm-card-note">{html.escape(knowledge_summary)}</div></div>')
+        with st.expander(_t("Sources", "Источники")):
+            if citations:
+                for citation in citations:
+                    source = str(citation.get("source", "knowledge"))
+                    st.markdown(f"- **{source}**")
+            else:
+                st.markdown("- habit_building.md\n- smart_goals.md\n- time_blocking.md")
 
-    st.subheader(_t("External Context", "Внешний контекст"))
-    weather = context_payload.get("weather", {})
-    calendar = context_payload.get("calendar", {})
-    city_recommendations = context_payload.get("city_recommendations", [])
-    _render_html(
-        '<div class="vm-dashboard-grid">'
-        + f"""
-        <div class="vm-insight-card"><div class="vm-card-title">Weather</div><div class="vm-card-note">{html.escape(str(weather.get("condition", "Rain")).title())}, {html.escape(str(weather.get("temperature_c", 15)))}C - {_t("prefer indoor study/recovery", "лучше учеба или восстановление в помещении")}</div></div>
-        <div class="vm-insight-card"><div class="vm-card-title">Calendar</div><div class="vm-card-note">{len(calendar.get("busy_slots", []))} busy / {len(calendar.get("available_slots", []))} free windows</div></div>
-        <div class="vm-insight-card"><div class="vm-card-title">MCP: ????? ??????</div><div class="vm-card-note">{_t("Optional indoor recovery activities found.", "Найдены опциональные indoor recovery активности.")}</div></div>
-        </div>
-        """
-    )
-    with st.expander(_t("Show activities", "Показать активности")):
-        for item in city_recommendations:
-            st.markdown(
-                f"- **{html.escape(str(item.get('title', 'Activity')))}** "
-                f"({html.escape(str(item.get('type', 'context')))}) - "
-                f"{html.escape(str(item.get('reason', '')))}; "
-                f"source: `{html.escape(str(item.get('source', 'unknown')))}`"
-            )
-            if item.get("url"):
-                st.caption(str(item["url"]))
+        if backend_result:
+            _render_used_from(latest_profile_payload, context_payload, knowledge_payload, capacity)
 
-    st.subheader(_t("Knowledge Summary", "Кратко о знаниях"))
-    principles = knowledge_payload.get("planning_principles", [])
-    citations = knowledge_payload.get("citations", [])
-    summary = _t(
-        "The plan uses habit-building principles: make the first action small, tie the habit to an existing routine, and adjust when repeated failure appears.",
-        "План использует принципы привычек: первое действие должно быть маленьким, привычку лучше привязать к существующей рутине, а при повторном срыве план нужно менять.",
-    )
-    _render_html(f'<div class="vm-soft-panel"><div class="vm-card-note">{html.escape(summary)}</div></div>')
-    with st.expander(_t("Sources and citations", "Источники")):
-        for citation in citations:
-            source = str(citation.get("source", "knowledge"))
-            st.markdown(f"- **{source}** - {_source_link(source)}")
+    with result_col:
+        if backend_result:
+            _render_generated_plan(backend_result, current_goal, target_date_value, success, minimum, feasibility)
+            _render_proposals(backend_result)
+        else:
+            st.info(_t(
+                "Fill in your goal on the left and click **Generate** to see the evidence-based plan, next action, and schedule proposals.",
+                "Заполните цель слева и нажмите **Сгенерировать**, чтобы увидеть реалистичный план, следующий шаг и предложения по расписанию.",
+            ))
 
-    st.subheader("RAG QA")
+    # RAG QA and developer JSON dumps — collapsed at the bottom, out of the way
     documents = knowledge_payload.get("documents", [])
     expected_sources = {"smart_goals.md", "time_blocking.md", "sleep_recovery.md"}
     retrieval_report = evaluate_retrieval(documents, expected_sources=expected_sources, k=3)
     grounding_report = evaluate_answer_grounding(
-        str((backend_result or {}).get("planning", {}).get("why_this_plan", summary)),
+        str((backend_result or {}).get("planning", {}).get("why_this_plan", knowledge_summary)),
         citations,
     )
     bias_report = assess_bias_risk(
         latest_profile_payload,
-        str((backend_result or {}).get("planning", {}).get("why_this_plan", summary)),
+        str((backend_result or {}).get("planning", {}).get("why_this_plan", knowledge_summary)),
     )
-    qa_cols = st.columns(5)
-    with qa_cols[0]:
-        st.metric("precision@k", retrieval_report["precision_at_k"])
-    with qa_cols[1]:
-        st.metric("expected source", "yes" if retrieval_report["passed"] else "no")
-    with qa_cols[2]:
-        st.metric("confidence", f"{float(knowledge_payload.get('confidence', 0)):.2f}")
-    with qa_cols[3]:
-        st.metric("hallucination risk", "high" if grounding_report["hallucination_risk"]["flagged"] else "low")
-    with qa_cols[4]:
-        st.metric("bias risk", "high" if bias_report["flagged"] else "low")
-    if knowledge_payload.get("fallback_warning"):
-        st.warning(knowledge_payload["fallback_warning"])
-
-    with st.expander("Developer details: context payload"):
+    with st.expander(_t("Developer details & RAG QA", "Детали разработчика и RAG QA"), expanded=False):
+        qa_cols = st.columns(5)
+        with qa_cols[0]:
+            st.metric("precision@k", retrieval_report["precision_at_k"])
+        with qa_cols[1]:
+            st.metric("expected source", "yes" if retrieval_report["passed"] else "no")
+        with qa_cols[2]:
+            st.metric("confidence", f"{float(knowledge_payload.get('confidence', 0)):.2f}")
+        with qa_cols[3]:
+            st.metric("hallucination risk", "high" if grounding_report["hallucination_risk"]["flagged"] else "low")
+        with qa_cols[4]:
+            st.metric("bias risk", "high" if bias_report["flagged"] else "low")
+        if knowledge_payload.get("fallback_warning"):
+            st.warning(knowledge_payload["fallback_warning"])
+        st.subheader("Context payload")
         st.json(context_payload)
-    with st.expander("Developer details: RAG payload"):
+        st.subheader("RAG payload")
         st.json(knowledge_payload)
-    with st.expander("Developer details: full backend result"):
+        st.subheader("Full backend result")
         st.json(backend_result or {})

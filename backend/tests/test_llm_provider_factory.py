@@ -7,12 +7,14 @@ from app.llm.openai_provider import OpenAIProvider
 from app.llm.provider_factory import get_llm_provider
 
 
-def test_default_llm_provider_is_ollama():
+def test_default_llm_provider_is_ollama(monkeypatch):
+    monkeypatch.delenv("OLLAMA_MODEL", raising=False)
+    monkeypatch.delenv("LLM_PROVIDER", raising=False)
     provider = get_llm_provider(Settings())
 
     assert isinstance(provider, OllamaProvider)
     assert provider.base_url == "http://localhost:11434"
-    assert provider.model_name == "qwen2.5:7b"
+    assert provider.model_name == "qwen3:4b"
 
 
 def test_mock_provider_can_be_selected():

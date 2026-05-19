@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import os
 from datetime import time
 
+import requests
 import streamlit as st
 
 from app.db.repository import load_latest_life_schedule, load_latest_profile
@@ -9,6 +11,22 @@ from app.db.session import SessionLocal, init_db
 from app.orchestrator.graph import run_phase2_life_schedule_flow
 from app.ui.auth import current_user_id
 from app.ui.theme import app_language, metric_card
+
+
+def _llm_status() -> tuple[str, bool]:
+    """Return (provider_name, is_ready). Ollama is checked live; others assumed ready if key set."""
+    provider = str(os.getenv("LLM_PROVIDER", "mock")).lower()
+    if provider == "ollama":
+        base_url = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
+        try:
+            requests.get(f"{base_url}/api/tags", timeout=2).raise_for_status()
+            return "ollama", True
+        except Exception:
+            return "ollama", False
+    if provider == "mock":
+        return "mock", True
+    # openai / deepseek / claude / gemini — assume ready, will fail at call time if key missing
+    return provider, True
 
 
 DAY_MINUTES = 24 * 60
@@ -36,10 +54,10 @@ def _hours(minutes: int) -> str:
 
 def _capacity_band(minutes: int) -> str:
     if minutes < 60:
-        return "under 1 hour"
+        return _label("under 1 hour", "менее 1 часа")
     if minutes <= 120:
-        return "about 1-2 hours"
-    return f"about {_hours(minutes)}"
+        return _label("about 1-2 hours", "около 1-2 часов")
+    return _label(f"about {_hours(minutes)}", f"около {_hours(minutes)}")
 
 
 def _schedule_analysis(
@@ -70,10 +88,15 @@ def _schedule_analysis(
     weekly_capacity = usable_capacity * 5
     monthly_capacity = round(weekly_capacity * 4.3)
     recommendation = (
-        "The day is heavily loaded. Real planning capacity is about 1-2 hours. "
-        "Do not add more than one demanding task; use one short focus block and protect recovery."
+        _label(
+            "The day is heavily loaded. Real planning capacity is about 1-2 hours. Do not add more than one demanding task; use one short focus block and protect recovery.",
+            "День сильно загружен. Реальный ресурс планирования — около 1-2 часов. Не добавляй больше одной тяжёлой задачи, используй один короткий блок фокуса и защити время восстановления.",
+        )
         if overload_risk == "High"
-        else "Use available windows carefully and keep at least one recovery buffer."
+        else _label(
+            "Use available windows carefully and keep at least one recovery buffer.",
+            "Используй свободные окна аккуратно и оставь хотя бы один буфер восстановления.",
+        )
     )
     return {
         "load_ratio": round(load_ratio, 2),
@@ -290,21 +313,21 @@ def render_schedule_view() -> None:
                 st.session_state["life_schedule_inputs"] = defaults
                 st.rerun()
         with st.form("life_schedule_form"):
-            st.subheader("Build the day")
+            st.subheader(_label("Build the day", "Построить день"))
             wake_col, sleep_col = st.columns(2)
             with wake_col:
-                wake_time = st.time_input("Wake time", value=st.session_state["life_schedule_inputs"]["wake_time"])
+                wake_time = st.time_input(_label("Wake time", "Подъём"), value=st.session_state["life_schedule_inputs"]["wake_time"])
             with sleep_col:
-                sleep_time = st.time_input("Sleep time", value=st.session_state["life_schedule_inputs"]["sleep_time"])
+                sleep_time = st.time_input(_label("Sleep time", "Отход ко сну"), value=st.session_state["life_schedule_inputs"]["sleep_time"])
 
             work_col1, work_col2 = st.columns(2)
             with work_col1:
-                work_start = st.time_input("Work start", value=st.session_state["life_schedule_inputs"]["work_start"])
+                work_start = st.time_input(_label("Work / study start", "Начало работы / учёбы"), value=st.session_state["life_schedule_inputs"]["work_start"])
             with work_col2:
-                work_end = st.time_input("Work end", value=st.session_state["life_schedule_inputs"]["work_end"])
+                work_end = st.time_input(_label("Work / study end", "Конец работы / учёбы"), value=st.session_state["life_schedule_inputs"]["work_end"])
 
             commute_minutes = st.number_input(
-                "Commute each way, minutes",
+                _label("Commute each way (min)", "Дорога в одну сторону (мин)"),
                 min_value=0,
                 max_value=180,
                 value=st.session_state["life_schedule_inputs"]["commute_minutes"],
@@ -313,20 +336,44 @@ def render_schedule_view() -> None:
 
             meal_col1, meal_col2, meal_col3 = st.columns(3)
             with meal_col1:
-                breakfast_minutes = st.number_input("Breakfast", 0, 120, st.session_state["life_schedule_inputs"]["breakfast_minutes"], 5)
+                breakfast_minutes = st.number_input(_label("Breakfast (min)", "Завтрак (мин)"), 0, 120, st.session_state["life_schedule_inputs"]["breakfast_minutes"], 5)
             with meal_col2:
-                lunch_minutes = st.number_input("Lunch", 0, 120, st.session_state["life_schedule_inputs"]["lunch_minutes"], 5)
+                lunch_minutes = st.number_input(_label("Lunch (min)", "Обед (мин)"), 0, 120, st.session_state["life_schedule_inputs"]["lunch_minutes"], 5)
             with meal_col3:
-                dinner_minutes = st.number_input("Dinner", 0, 150, st.session_state["life_schedule_inputs"]["dinner_minutes"], 5)
+                dinner_minutes = st.number_input(_label("Dinner (min)", "Ужин (мин)"), 0, 150, st.session_state["life_schedule_inputs"]["dinner_minutes"], 5)
 
             rest_minutes = st.number_input(
-                "Rest, minutes",
+                _label("Recovery buffer (min)", "Буфер восстановления (мин)"),
                 min_value=0,
                 max_value=240,
                 value=st.session_state["life_schedule_inputs"]["rest_minutes"],
                 step=5,
             )
-            generated = st.form_submit_button("Generate Life Schedule", use_container_width=True)
+            llm_provider, llm_ready = _llm_status()
+            use_mock = st.checkbox(
+                _label("Use Mock LLM (instant, no Ollama needed)", "Mock LLM — мгновенно, без Ollama"),
+                value=(not llm_ready),
+                help=_label(
+                    "Mock returns deterministic answers instantly. Use for UI testing or when Ollama is slow.",
+                    "Mock возвращает детерминированные ответы мгновенно. Используй для тестов UI или когда Ollama медленная.",
+                ),
+            )
+            if use_mock:
+                st.caption(_label("⚡ Mock mode — agents run in <1 sec", "⚡ Mock режим — агенты работают <1 сек"))
+            elif llm_provider == "ollama" and not llm_ready:
+                st.warning(
+                    _label(
+                        "⚠️ Ollama is not running — enable Mock mode above or start Ollama.",
+                        "⚠️ Ollama не запущена — включи Mock выше или запусти Ollama.",
+                    )
+                )
+            else:
+                st.caption(_label(f"LLM: {llm_provider} ✓ — may take 30–60 sec", f"LLM: {llm_provider} ✓ — может занять 30–60 сек"))
+            generated = st.form_submit_button(
+                _label("Generate Life Schedule", "Сгенерировать расписание"),
+                use_container_width=True,
+                disabled=(not use_mock and llm_provider == "ollama" and not llm_ready),
+            )
             save_baseline = st.form_submit_button(_label("Save baseline schedule", "Сохранить baseline расписание"), use_container_width=True)
 
         if generated or save_baseline:
@@ -407,23 +454,40 @@ def render_schedule_view() -> None:
                 "required_rest_buffer_minutes": int(rest_minutes),
                 "overload_threshold_minutes": 600,
             }
+            if use_mock:
+                os.environ["LLM_PROVIDER"] = "mock"
+                active_provider = "mock"
+            else:
+                active_provider = llm_provider
             init_db()
             db = SessionLocal()
+            spinner_msg = _label(
+                f"Running agents ({active_provider})… {'instant' if use_mock else 'may take 30–60 sec'}",
+                f"Запуск агентов ({active_provider})… {'мгновенно' if use_mock else 'может занять 30–60 сек'}",
+            )
             try:
-                st.session_state["life_schedule_saved_result"] = run_phase2_life_schedule_flow(
-                    profile_input=profile_input,
-                    day_answers=day_answers,
-                    db=db,
-                )
-                st.session_state["latest_agent_trace_result"] = st.session_state["life_schedule_saved_result"]
+                with st.spinner(spinner_msg):
+                    result = run_phase2_life_schedule_flow(
+                        profile_input=profile_input,
+                        day_answers=day_answers,
+                        db=db,
+                    )
+                st.session_state["life_schedule_saved_result"] = result
+                st.session_state["latest_agent_trace_result"] = result
                 st.success(
-                    "Life schedule generated and saved. Capacity, free windows, and traces are ready for planning "
-                    f"(profile #{st.session_state['life_schedule_saved_result']['profile_id']}, "
-                    f"schedule #{st.session_state['life_schedule_saved_result']['schedule_id']})."
+                    _label(
+                        f"Schedule saved — profile #{result['profile_id']}, schedule #{result['schedule_id']}.",
+                        f"Расписание сохранено — профиль #{result['profile_id']}, расписание #{result['schedule_id']}.",
+                    )
                 )
             except Exception as exc:
                 st.session_state["life_schedule_saved_result"] = None
-                st.error(f"Could not save life schedule: {exc}")
+                st.error(
+                    _label(
+                        f"Could not generate schedule: {exc}. If using Ollama, make sure it is running.",
+                        f"Не удалось сгенерировать расписание: {exc}. Если используешь Ollama — убедись что она запущена.",
+                    )
+                )
             finally:
                 db.close()
 
@@ -454,13 +518,13 @@ def render_schedule_view() -> None:
 
     warnings = []
     if sleep_minutes < 7 * 60:
-        warnings.append("Sleep is under 7 hours. The plan may be too aggressive for recovery.")
+        warnings.append(_label("Sleep is under 7 hours. The plan may be too aggressive for recovery.", "Сон менее 7 часов. Может быть слишком напряжённый план для восстановления."))
     if free_total < 90:
-        warnings.append("Free capacity is under 90 minutes. Avoid adding deep work blocks today.")
+        warnings.append(_label("Free capacity is under 90 minutes. Avoid adding deep work blocks today.", "Свободного времени менее 90 минут. Избегай добавления тяжёлых задач."))
     if load_ratio > 0.82:
-        warnings.append("More than 82% of awake time is already allocated.")
+        warnings.append(_label("More than 82% of awake time is already allocated.", "Более 82% времени бодрствования уже занято."))
     if _to_minutes(inputs["work_end"]) <= _to_minutes(inputs["work_start"]):
-        warnings.append("Work end should be after work start for a standard daytime schedule.")
+        warnings.append(_label("Work end should be after work start for a standard daytime schedule.", "Конец работы должен быть позже начала."))
     overload_level = str(analysis["overload_risk"])
     best_window = analysis["best_window"]
 

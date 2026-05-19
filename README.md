@@ -8,6 +8,8 @@ ViceMe is a Streamlit-first capstone prototype with a backend-oriented architect
 - Optional FastAPI routes with typed Pydantic schemas for future API deployment.
 - SQLite persistence through SQLAlchemy.
 - Agent workflow orchestration with shared `AgentState`.
+- Deterministic services for profile normalization, life schedule generation, capacity calculation, auth, and persistence.
+- Six-component AI/Agent layer: Context, Feasibility, Knowledge, Planning, Reflection, and Governance.
 - Life schedule generation and capacity calculation.
 - Feasibility Agent for goal realism, capacity fit, and overload detection.
 - ChromaDB-backed knowledge RAG with citations.
@@ -115,13 +117,13 @@ The scheduler runs morning planning, weather refresh, calendar refresh, and miss
 New goal flow:
 
 ```text
-Profile -> LifeSchedule -> Context -> Feasibility -> Memory -> Knowledge -> Planning
+Profile Service -> Life Schedule Service -> Capacity Calculator -> Context Agent -> Feasibility Agent -> Memory Service -> Knowledge Agent -> Planning Agent -> Governance Agent
 ```
 
 Daily reflection flow:
 
 ```text
-Context -> Reflection -> MemoryService -> ScheduleChangeProposal
+Context Agent -> Reflection Agent -> Memory Service -> Planning Agent -> Governance Agent
 ```
 
 Schedule update flow:
@@ -132,7 +134,7 @@ Validate proposal -> Apply low-risk / Require confirmation / Reject invalid
 
 The demo-facing name is Feasibility Agent. The internal `vision` field remains as a compatibility alias in some payloads, but the agent does not analyze images.
 
-Agents do not directly modify the user's schedule. They create `ScheduleChangeProposal` objects. The orchestrator validates each proposal and decides whether to apply it automatically, ask the user, or reject it.
+Agents do not directly modify the user's schedule. They create `ScheduleChangeProposal` objects. The Governance Agent validates each proposal and decides whether to apply it automatically, ask the user, or reject it.
 
 LLM responses are treated as reasoning input, not unchecked authority. Agents ask the selected LLM provider for JSON, validate/parse the response, and fall back to deterministic rules if the response is invalid. Hard safety rules such as unsafe sleep, overload, and impossible deadlines cannot be overridden by the LLM.
 

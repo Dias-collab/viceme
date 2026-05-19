@@ -17,6 +17,10 @@ else:
     page_header("Explainable orchestration", "Agent Traces", "Show the reviewer exactly which agents ran, what each one contributed, which warnings appeared, and what proposals were made.")
 
 
+def _t(en: str, ru: str) -> str:
+    return ru if app_language() == "RU" else en
+
+
 def _demo_trace_result() -> dict:
     request_id = f"demo-{str(uuid4())[:8]}"
     return {
@@ -146,27 +150,27 @@ traces = result.get("agent_traces", [])
 warnings = result.get("warnings", [])
 proposals = result.get("schedule_change_proposals", [])
 
-st.subheader("Trace summary")
+st.subheader(_t("Trace summary", "Сводка трассировки"))
 summary_col1, summary_col2, summary_col3, summary_col4, summary_col5 = st.columns(5)
 with summary_col1:
-    metric_card("Flow", "New goal", "Planning flow")
+    metric_card(_t("Flow", "Поток"), _t("New goal", "Новая цель"), _t("Planning flow", "Планирование"))
 with summary_col2:
-    metric_card("Status", "Completed", "No failed agents")
+    metric_card(_t("Status", "Статус"), _t("Completed", "Завершен"), _t("No failed agents", "Агентов без ошибок"))
 with summary_col3:
-    metric_card("Agents", f"{len(traces)} / {len(traces)}", "Executed")
+    metric_card(_t("Agents", "Агенты"), f"{len(traces)} / {len(traces)}", _t("Executed", "Выполнено"))
 with summary_col4:
-    metric_card("Warnings", str(len(warnings)), "Need review")
+    metric_card(_t("Warnings", "Предупреждения"), str(len(warnings)), _t("Need review", "Требуют внимания"))
 with summary_col5:
     llm_count = sum(1 for trace in traces if trace.get("llm_used"))
-    metric_card("LLM calls", str(llm_count), "Reasoning steps")
+    metric_card(_t("LLM calls", "Вызовов LLM"), str(llm_count), _t("Reasoning steps", "Шаги рассуждения"))
 
-st.subheader("Agent order")
+st.subheader(_t("Agent order", "Порядок агентов"))
 if traces:
     pills([f"{index}. {trace.get('name', trace.get('agent_name', 'agent'))}" for index, trace in enumerate(traces, start=1)])
 else:
-    st.info("No live traces found yet, so the page is showing a demo trace.")
+    st.info(_t("No live traces found yet — the page is showing a demo trace.", "Живых трассировок пока нет — страница показывает демо-трассировку."))
 
-st.subheader("What each agent did")
+st.subheader(_t("What each agent did", "Что сделал каждый агент"))
 for index, trace in enumerate(traces, start=1):
     agent_name = trace.get("name", trace.get("agent_name", "agent"))
     status = _status(index, trace)
@@ -183,12 +187,12 @@ for index, trace in enumerate(traces, start=1):
         """,
         unsafe_allow_html=True,
     )
-    with st.expander(f"{agent_name} input/output"):
-        st.markdown("**Input**")
+    with st.expander(f"{agent_name} {_t('input/output', 'ввод/вывод')}"):
+        st.markdown(f"**{_t('Input', 'Ввод')}**")
         st.code(_agent_io(trace, "input"), language="text")
-        st.markdown("**Output**")
+        st.markdown(f"**{_t('Output', 'Вывод')}**")
         st.code(_agent_io(trace, "output"), language="json")
-        st.markdown("**LLM trace**")
+        st.markdown(f"**{_t('LLM trace', 'Трассировка LLM')}**")
         st.json(
             {
                 "llm_used": trace.get("llm_used", False),
@@ -204,50 +208,54 @@ for index, trace in enumerate(traces, start=1):
 
 warn_col, proposal_col = st.columns([1, 1.25])
 with warn_col:
-    st.subheader("Warnings")
+    st.subheader(_t("Warnings", "Предупреждения"))
     if warnings:
         for index, warning in enumerate(warnings, start=1):
             st.warning(f"{index}. {warning}")
         st.markdown(
-            """
+            f"""
             <div class="vm-soft-panel">
-                <div class="vm-card-title">Impact</div>
-                <div class="vm-card-note">Planning Agent reduced intensity and created a recovery-oriented proposal.</div>
+                <div class="vm-card-title">{_t("Impact", "Влияние")}</div>
+                <div class="vm-card-note">{_t(
+                    "Planning Agent reduced intensity and created a recovery-oriented proposal.",
+                    "Planning Agent снизил интенсивность и создал предложение по восстановлению."
+                )}</div>
             </div>
             """,
             unsafe_allow_html=True,
         )
     else:
-        st.success("No warnings recorded for this request.")
+        st.success(_t("No warnings recorded for this request.", "Предупреждений для этого запроса нет."))
 
 with proposal_col:
-    st.subheader("Proposals")
+    st.subheader(_t("Proposals", "Предложения"))
     if proposals:
         for proposal in proposals:
             title = proposal.get("change_type", "proposal")
             status = proposal.get("status", "proposed")
             confidence = float(proposal.get("confidence", 0.0))
             change = proposal.get("proposed_change", {})
+            requires_confirm = _t("confirmation required", "требует подтверждения") if proposal.get("requires_user_confirmation") else _t("no confirmation required", "подтверждение не нужно")
             st.markdown(
                 f"""
                 <div class="vm-soft-panel">
-                    <div class="vm-card-title">Proposal: {title}</div>
+                    <div class="vm-card-title">{_t("Proposal", "Предложение")}: {title}</div>
                     <div class="vm-card-value" style="font-size:1.12rem;">{change.get("title", title)}</div>
-                    <div class="vm-card-note">Suggested change: {change}</div>
-                    <div class="vm-card-note">Reason: {proposal.get("reason", "")}</div>
+                    <div class="vm-card-note">{_t("Suggested change", "Предлагаемое изменение")}: {change}</div>
+                    <div class="vm-card-note">{_t("Reason", "Причина")}: {proposal.get("reason", "")}</div>
                     <div class="vm-card-note">
-                        Risk: {proposal.get("risk_level", "unknown")}
-                        | Confidence: {confidence:.0%}
-                        | Decision: {status}, {'confirmation required' if proposal.get("requires_user_confirmation", False) else 'no confirmation required'}
+                        {_t("Risk", "Риск")}: {proposal.get("risk_level", "unknown")}
+                        | {_t("Confidence", "Уверенность")}: {confidence:.0%}
+                        | {_t("Decision", "Решение")}: {status}, {requires_confirm}
                     </div>
                 </div>
                 """,
                 unsafe_allow_html=True,
             )
-            with st.expander(f"Developer payload: {title}"):
+            with st.expander(f"{_t('Developer payload', 'Данные разработчика')}: {title}"):
                 st.json(proposal)
     else:
-        st.info("No schedule change proposals for this request.")
+        st.info(_t("No schedule change proposals for this request.", "Предложений по изменению расписания нет."))
 
-with st.expander("Developer details: full trace payload"):
+with st.expander(_t("Developer details: full trace payload", "Детали разработчика: полная трассировка")):
     st.json(result)

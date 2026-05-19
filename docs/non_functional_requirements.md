@@ -37,7 +37,7 @@ Every important workflow should expose:
 - agent order;
 - warnings;
 - schedule proposals;
-- proposal decision: `applied`, `asked_user`, or `rejected`;
+- Governance Agent proposal decision: `applied`, `ask_user`, `noted`, or `rejected`;
 - fallback used;
 - LLM provider/model;
 - cache hit/miss;

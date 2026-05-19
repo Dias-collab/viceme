@@ -12,10 +12,6 @@ from urllib.request import urlopen
 import streamlit as st
 
 from app.api import routes_calendar as calendar_routes
-from app.db.repository import save_consent
-from app.db.session import SessionLocal, init_db
-from app.schemas.consent import Consent
-from app.ui.auth import current_user_id
 from app.ui.theme import app_language, apply_theme, metric_card, page_header
 
 
@@ -69,21 +65,18 @@ def _freebusy(target_date: date) -> dict:
 
 def _events(target_date: date, days: int) -> dict:
     query = urlencode({"target_date": target_date.isoformat(), "days": days})
-    payload, error = _backend_get(f"/calendar/events?{query}")
+    payload, _backend_error = _backend_get(f"/calendar/events?{query}")
     if payload:
         return payload
-    try:
-        return calendar_routes.calendar_events(target_date=target_date, days=days)
-    except Exception as exc:
-        return {
-            "connected": False,
-            "start_date": target_date.isoformat(),
-            "days": days,
-            "events": [],
-            "holidays": [],
-            "source": "no_token",
-            "warning": str(error or exc),
-        }
+    return {
+        "connected": False,
+        "start_date": target_date.isoformat(),
+        "days": days,
+        "events": calendar_routes._mock_events_for_range(target_date, days),
+        "holidays": calendar_routes._holiday_events_for_range(target_date, days),
+        "source": "production_calendar_fallback",
+        "warning": _backend_error,
+    }
 
 
 def _parse_event_date(value: str) -> date | None:
@@ -110,6 +103,18 @@ def _event_label(kind: str) -> str:
     return _t("holiday", "праздник") if kind == "holiday" else _t("event", "событие")
 
 
+def _event_title(title: str) -> str:
+    if app_language() != "RU":
+        return title
+    return {
+        "Work block": "Рабочий блок",
+        "Project meeting": "Проектная встреча",
+        "Study block": "Учебный блок",
+        "Weekly review": "Еженедельный обзор",
+        "Untitled": "Без названия",
+    }.get(title, title)
+
+
 def _event_bucket(payload: dict) -> dict[date, list[dict]]:
     buckets: dict[date, list[dict]] = {}
     for item in [*payload.get("holidays", []), *payload.get("events", [])]:
@@ -134,6 +139,7 @@ def _view_range(anchor: date, view: str) -> tuple[date, int]:
 def _render_day_grid(payload: dict, start_date: date, days: int, view: str) -> None:
     buckets = _event_bucket(payload)
     columns = 1 if view == "1 day" else 5 if view == "5 days" else 7
+    min_col = "0" if view in {"week", "month"} else "7.5rem" if view == "year" else "8.5rem"
     min_height = "30rem" if view == "1 day" else "10.5rem" if view in {"month", "year"} else "18rem"
     day_cards = []
     for offset in range(days):
@@ -169,21 +175,21 @@ def _render_day_grid(payload: dict, start_date: date, days: int, view: str) -> N
         <style>
         .vm-calendar-grid {{
             display: grid;
-            grid-template-columns: repeat({columns}, minmax(8.8rem, 1fr));
+            grid-template-columns: repeat({columns}, minmax({min_col}, 1fr));
             gap: 0.55rem;
             overflow-x: auto;
             padding-bottom: 0.45rem;
         }}
         .vm-calendar-day {{
             min-height: {min_height};
-            background: rgba(255,255,255,0.82);
+            background: #ffffff;
             border: 1px solid rgba(207,217,229,0.92);
             border-radius: 12px;
             padding: 0.72rem;
             box-shadow: 0 12px 34px rgba(21,32,43,0.06);
         }}
-        .vm-calendar-weekend {{ background: rgba(245,247,251,0.86); }}
-        .vm-calendar-holiday {{ outline: 2px solid rgba(224,93,93,0.28); background: rgba(255,247,247,0.92); }}
+        .vm-calendar-weekend {{ background: #f2f6fb; }}
+        .vm-calendar-holiday {{ outline: 2px solid rgba(224,93,93,0.34); background: #fff1f1; }}
         .vm-calendar-today {{ border-color: rgba(37,99,235,0.72); box-shadow: 0 14px 40px rgba(37,99,235,0.12); }}
         .vm-calendar-date {{
             display:flex; justify-content:space-between; align-items:center;
@@ -218,7 +224,7 @@ def _event_html(item: dict, compact: bool) -> str:
     return (
         f'<div class="vm-calendar-item {"vm-calendar-item-holiday" if kind == "holiday" else ""}">'
         f'<div class="vm-calendar-time">{html.escape(time_text)}</div>'
-        f'<div class="vm-calendar-title">{html.escape(str(item.get("title", "Untitled")))}</div>'
+        f'<div class="vm-calendar-title">{html.escape(_event_title(str(item.get("title", "Untitled"))))}</div>'
         f"{source_html}</div>"
     )
 
@@ -241,8 +247,6 @@ start_date, days = _view_range(target_date, view_label)
 
 if status_payload.get("token_saved") and "calendar_events" not in st.session_state:
     st.session_state["calendar_events"] = _events(start_date, days)
-if status_payload.get("token_saved") and "calendar_freebusy" not in st.session_state:
-    st.session_state["calendar_freebusy"] = _freebusy(target_date)
 
 calendar_col, connection_col = st.columns([1.6, 0.65])
 
@@ -276,8 +280,14 @@ with calendar_col:
             start_date, days = _view_range(target_date, view_label)
             st.session_state["calendar_events"] = _events(start_date, days)
             st.session_state["calendar_freebusy"] = _freebusy(target_date)
+            st.session_state["calendar_events_range_key"] = f"{start_date.isoformat()}:{days}"
+            st.session_state["calendar_freebusy_date_key"] = target_date.isoformat()
 
     start_date, days = _view_range(target_date, view_label)
+    range_key = f"{start_date.isoformat()}:{days}"
+    if status_payload.get("token_saved") and st.session_state.get("calendar_events_range_key") != range_key:
+        st.session_state["calendar_events"] = _events(start_date, days)
+        st.session_state["calendar_events_range_key"] = range_key
     events_payload = st.session_state.get("calendar_events") or {
         "start_date": start_date.isoformat(),
         "days": days,
@@ -289,15 +299,16 @@ with calendar_col:
     st.subheader(_t("Production calendar", "Производственный календарь"))
     if events_payload.get("source") == "google_calendar_events":
         st.success(_t("Source: real Google Calendar + holiday calendar.", "Источник: реальный Google Calendar + календарь праздников."))
-    elif events_payload.get("source") == "mock_calendar_fallback":
+    elif events_payload.get("source") in {"mock_calendar_fallback", "production_calendar_fallback"}:
         st.warning(_t(
-            "Google events are unavailable; showing fallback events and Kazakhstan holidays from the eGov production calendar.",
-            "Google events недоступны; показаны fallback events и праздники Казахстана по производственному календарю eGov.",
+            "Google event details are unavailable; showing Google free/busy, demo events, and Kazakhstan holidays.",
+            "Детали событий Google недоступны; показаны Google busy/free, демо-события и праздники Казахстана.",
         ))
     else:
         st.info(_t("Connect Google Calendar and refresh to load events.", "Подключите Google Calendar и обновите, чтобы загрузить события."))
     if events_payload.get("warning"):
-        st.caption(events_payload["warning"])
+        with st.expander(_t("Developer details: event loading", "Developer details: загрузка событий"), expanded=False):
+            st.caption(events_payload["warning"])
 
     _render_day_grid(events_payload, start_date, days, view_label)
 
@@ -327,24 +338,6 @@ with connection_col:
     metric_card(_t("Token", "Токен"), _t("Real token", "Реальный token") if status_payload.get("token_saved") and not status_payload.get("token_demo") else (_t("Demo token", "Demo token") if status_payload.get("token_demo") else _t("Not saved", "Не сохранен")), status_payload.get("token_path", ""))
     st.write("")
     metric_card(_t("Mode", "Режим"), status_payload.get("mode", "unknown"), "GOOGLE_CLIENT_ID / SECRET")
-
-    consent_calendar = st.checkbox(
-        _t("Allow calendar free/busy access", "Allow calendar free/busy access"),
-        value=bool(status_payload.get("token_saved")),
-        help="The MVP only needs free/busy windows for planning.",
-    )
-    user_id = current_user_id()
-    if user_id and st.button(_t("Save calendar consent", "Save calendar consent"), use_container_width=True):
-        init_db()
-        db = SessionLocal()
-        try:
-            save_consent(
-                db,
-                Consent(user_id=user_id, consent_type="calendar_freebusy_access", granted=bool(consent_calendar)),
-            )
-        finally:
-            db.close()
-        st.success("Calendar consent saved.")
 
     if status_payload.get("token_demo") and status_payload.get("configured"):
         st.warning(_t("A demo token is saved. Remove it and reconnect with real OAuth.", "Сохранён demo token. Удалите его и подключитесь через реальный OAuth."))

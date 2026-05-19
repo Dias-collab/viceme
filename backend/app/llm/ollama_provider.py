@@ -10,7 +10,7 @@ class OllamaProvider(LLMProvider):
         self,
         base_url: str = "http://localhost:11434",
         model: str = "qwen2.5:7b",
-        timeout_seconds: int = 60,
+        timeout_seconds: int = 30,
     ):
         self.base_url = base_url.rstrip("/")
         self.model_name = model

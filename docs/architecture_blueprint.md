@@ -10,16 +10,18 @@ The product goal is realistic personal planning: profile, life schedule, externa
 
 MVP implemented:
 
-- Profile Agent
-- Life Schedule Agent
+- Deterministic Profile Service
+- Deterministic Life Schedule Service
+- Capacity Calculator
+- Auth / Persistence Service
 - Context Agent
 - Feasibility Agent
 - Knowledge Agent with ChromaDB RAG
 - Planning Agent
 - Reflection Agent
+- Governance Agent
 - SQLite save/load
 - Agent traces
-- Schedule proposal validation and governance
 - Streamlit UI flow
 - Optional FastAPI routes
 - Optional Scheduler Service / Autonomous Runner
@@ -46,8 +48,9 @@ flowchart TD
     API["Optional FastAPI Routes"] --> ORCH
     SCHED["Optional Scheduler Service"] --> ORCH
 
-    ORCH --> PA["Profile Agent"]
-    ORCH --> LSA["Life Schedule Agent"]
+    ORCH --> PS["Profile Service<br/>deterministic validation"]
+    ORCH --> LSS["Life Schedule Service<br/>deterministic blocks"]
+    ORCH --> CAP["Capacity Calculator"]
     ORCH --> CA["Context Agent<br/>weather, calendar, city"]
     CA --> MCP["MCP Server<br/>mcp_weather_server.py<br/>stdio transport"]
     MCP --> OM["Open-Meteo API"]
@@ -56,15 +59,33 @@ flowchart TD
     ORCH --> KA["Knowledge Agent<br/>planning RAG"]
     ORCH --> PLA["Planning Agent"]
     ORCH --> RA["Reflection Agent"]
+    ORCH --> GA["Governance Agent<br/>proposal decisions"]
 
     ORCH --> MS["Memory Service<br/>personal patterns"]
-    ORCH --> GOV["Schedule Proposal Governance"]
 
     KA --> CHK["Knowledge Chroma"]
     MS --> CHP["Personal Memory Chroma"]
     ORCH --> DB["SQLite"]
-    GOV --> DB
+    GA --> DB
 ```
+
+## Layering
+
+Deterministic Services:
+
+1. Profile Service
+2. Life Schedule Service
+3. Capacity Calculator
+4. Auth / Persistence Service
+
+AI / Agent Layer:
+
+1. Context Agent
+2. Feasibility Agent
+3. Knowledge Agent
+4. Planning Agent
+5. Reflection Agent
+6. Governance Agent
 
 ## Context Separation
 
@@ -91,14 +112,15 @@ Memory Service retrieves personal historical context:
 ## New Goal Flow
 
 ```text
-Profile Agent
--> Life Schedule Agent
+Profile Service
+-> Life Schedule Service
+-> Capacity Calculator
 -> Context Agent
 -> Feasibility Agent
 -> Memory Service
 -> Knowledge Agent
 -> Planning Agent
--> Proposal Governance
+-> Governance Agent
 -> Save traces and result
 ```
 
@@ -113,17 +135,17 @@ User feedback
 -> Memory Service
 -> Planning Agent
 -> ScheduleChangeProposal
--> Proposal Governance
+-> Governance Agent
 -> Apply / Ask user / Reject
 ```
 
 Reflection updates memory and can lead to tomorrow adjustments, but agents do not directly mutate the user's schedule.
 
-## Schedule Proposal Governance
+## Governance Agent
 
 Agents do not directly modify the user's schedule. They create `ScheduleChangeProposal` objects.
 
-The orchestrator validates each proposal and decides:
+The Governance Agent validates each proposal and decides:
 
 - apply automatically for low-risk valid changes;
 - ask the user for medium or high-risk changes;

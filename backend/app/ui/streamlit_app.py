@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from html import escape
+import json
 import os
 from typing import Any
 
@@ -287,18 +288,41 @@ def render_onboarding(state: DashboardState) -> None:
     with left:
         st.subheader(tr("What to do next", "Что делать дальше"))
         steps = [
-            (tr("Fill profile", "Заполнить профиль"), bool(state.profile), "pages/1_profile.py"),
-            (tr("Create life schedule", "Создать расписание"), bool(state.schedule), "pages/2_life_schedule.py"),
-            (tr("Set first goal", "Задать первую цель"), bool(state.plan), "pages/3_goal_planning.py"),
-            (tr("Add daily check-in", "Добавить чек-ин"), bool(state.progress), "pages/9_daily_check_in.py"),
+            (
+                tr("Fill profile", "Заполнить профиль"),
+                tr("→ sets energy pattern, session length, recovery", "→ задаёт паттерн энергии, длину сессии, восстановление"),
+                bool(state.profile),
+                "pages/1_profile.py",
+            ),
+            (
+                tr("Create life schedule", "Создать расписание"),
+                tr("→ reveals free windows & daily capacity", "→ находит свободные окна и дневной ресурс"),
+                bool(state.schedule),
+                "pages/2_life_schedule.py",
+            ),
+            (
+                tr("Set first goal", "Задать первую цель"),
+                tr("→ generates today's plan + week schedule + monthly milestones", "→ генерирует план на сегодня + расписание недели + вехи месяца"),
+                bool(state.plan),
+                "pages/3_goal_planning.py",
+            ),
+            (
+                tr("Add daily check-in", "Добавить чек-ин"),
+                tr("→ adapts tomorrow's plan based on today's energy", "→ адаптирует завтрашний план по сегодняшней энергии"),
+                bool(state.progress),
+                "pages/9_daily_check_in.py",
+            ),
         ]
-        for title, ready, page in steps:
+        for title, output_hint, ready, page in steps:
             status = tr("done", "готово") if ready else tr("not started", "не начато")
             render_panel(
                 f"""
-                <div class="vm-data-row">
-                    <span><strong>{esc(title)}</strong></span>
-                    <span class="vm-check" style="background:{'#dff8eb' if ready else '#fff1d6'}; color:{'#1c6b31' if ready else '#7a4d06'} !important;">{esc(status)}</span>
+                <div class="vm-data-row" style="flex-direction:column;align-items:flex-start;gap:0.2rem;padding:0.6rem 0;">
+                    <div style="display:flex;justify-content:space-between;width:100%;align-items:center;">
+                        <strong>{esc(title)}</strong>
+                        <span class="vm-check" style="background:{'#dff8eb' if ready else '#fff1d6'}; color:{'#1c6b31' if ready else '#7a4d06'} !important;">{esc(status)}</span>
+                    </div>
+                    <div class="vm-card-note" style="margin:0;font-size:0.82rem;">{esc(output_hint)}</div>
                 </div>
                 """
             )
@@ -320,15 +344,24 @@ def render_onboarding(state: DashboardState) -> None:
 
 def render_ready_state(state: DashboardState) -> None:
     st.subheader(tr("Daily command center", "Центр дня"))
+    plan_title = esc(getattr(state.plan, "title", tr("Plan ready", "План готов")))
     render_panel(
         f"""
         <div class="vm-soft-panel">
             <div class="vm-card-title">{esc(tr("Latest plan", "Последний план"))}</div>
-            <div class="vm-card-value" style="font-size:1.25rem;">{esc(getattr(state.plan, "title", tr("Plan ready", "План готов")))}</div>
-            <div class="vm-card-note">{esc(tr("Open Progress or Goals to review generated tasks and proposals.", "Откройте Прогресс или Цели, чтобы посмотреть задачи и предложения."))}</div>
+            <div class="vm-card-value" style="font-size:1.25rem;">{plan_title}</div>
+            <div class="vm-card-note">{esc(tr(
+                "ViceMe generated: today's action + time blocks · week schedule · monthly milestones · overload risk score.",
+                "ViceMe сгенерировал: действие на сегодня + блоки времени · расписание на неделю · вехи месяца · риск перегруза."
+            ))}</div>
         </div>
         """
     )
+    pg_cols = st.columns(2)
+    with pg_cols[0]:
+        st.page_link("pages/3_goal_planning.py", label=tr("Open goal plan", "Открыть план цели"), use_container_width=True)
+    with pg_cols[1]:
+        st.page_link("pages/12_summary.py", label=tr("Full session summary", "Итоговый отчёт"), use_container_width=True)
 
 
 def render_ai_engine(state: DashboardState) -> None:
@@ -336,7 +369,7 @@ def render_ai_engine(state: DashboardState) -> None:
     provider_options = ["ollama", "openai", "deepseek", "claude", "gemini", "mock"]
     active_provider = state.llm_provider if state.llm_provider in provider_options else "mock"
     provider = st.selectbox(
-        tr("LLM provider", "LLM provider"),
+        tr("LLM provider", "LLM-провайдер"),
         provider_options,
         index=provider_options.index(active_provider),
         key="llm_provider_select",
@@ -351,15 +384,15 @@ def render_ai_engine(state: DashboardState) -> None:
         disabled=provider == "mock",
     )
     custom_model = st.text_input(
-        tr("Custom model name", "Custom model name"),
+        tr("Custom model name", "Название модели"),
         value="" if model == "Mock" else model,
         key="llm_custom_model",
         disabled=provider == "mock",
     )
     selected_model = "Mock" if provider == "mock" else (custom_model.strip() or model)
-    if st.button(tr("Apply LLM choice", "Apply LLM choice"), use_container_width=True):
+    if st.button(tr("Apply LLM choice", "Применить LLM"), use_container_width=True):
         apply_llm_selection(provider, selected_model)
-        st.success(tr("LLM choice applied for this Streamlit session.", "LLM choice applied for this Streamlit session."))
+        st.success(tr("LLM choice applied for this Streamlit session.", "LLM применён для текущей Streamlit-сессии."))
         st.rerun()
 
     if provider == "ollama" and not ollama_models(str(getattr(settings, "ollama_base_url", "http://localhost:11434"))):
@@ -380,11 +413,11 @@ def render_transparency_notice() -> None:
     render_panel(
         f"""
         <div class="vm-soft-panel">
-            <div class="vm-card-title">{esc(tr("Transparency and domain boundary", "Transparency and domain boundary"))}</div>
+            <div class="vm-card-title">{esc(tr("Transparency and domain boundary", "Прозрачность и границы системы"))}</div>
             <div class="vm-card-note">
                 {esc(tr(
                     "ViceMe is a planning assistant. It does not diagnose health conditions and does not replace a doctor, lawyer, financial advisor, or emergency service. Agents explain warnings, sources, fallbacks, and schedule proposals before changes are applied.",
-                    "ViceMe is a planning assistant. It does not diagnose health conditions and does not replace a doctor, lawyer, financial advisor, or emergency service. Agents explain warnings, sources, fallbacks, and schedule proposals before changes are applied."
+                    "ViceMe помогает планировать жизнь и день. Он не ставит диагнозы и не заменяет врача, юриста, финансового консультанта или экстренные службы. Агенты показывают предупреждения, источники, fallback-режимы и предложения по расписанию до применения изменений."
                 ))}
             </div>
         </div>
@@ -411,6 +444,38 @@ def render_system_readiness(state: DashboardState) -> None:
     render_panel(f'<div class="vm-soft-panel"><div class="vm-card-title">System Readiness</div>{rows}</div>')
 
 
+def _trace_summary_text(trace: dict[str, Any]) -> str:
+    output = trace.get("output") or trace.get("output_summary") or ""
+    if isinstance(output, str):
+        try:
+            payload = json.loads(output)
+        except json.JSONDecodeError:
+            return output[:220]
+        if isinstance(payload, dict):
+            if payload.get("summary"):
+                return str(payload["summary"])[:220]
+            if payload.get("why_this_plan"):
+                return str(payload["why_this_plan"])[:220]
+            if payload.get("context_warnings"):
+                return f"Warnings: {', '.join(map(str, payload.get('context_warnings', [])[:2]))}"[:220]
+            if payload.get("planning_principles"):
+                return f"Knowledge: {', '.join(map(str, payload.get('planning_principles', [])[:2]))}"[:220]
+            if payload.get("feasibility"):
+                feasibility = payload.get("feasibility", {})
+                return str(feasibility.get("reasoning") or feasibility.get("recommendation") or payload)[:220]
+            return str(payload)[:220]
+        return str(payload)[:220]
+    return str(output)[:220]
+
+
+def _trace_chain() -> list[dict[str, Any]]:
+    live_result = st.session_state.get("latest_agent_trace_result") or {}
+    traces = live_result.get("agent_traces", []) if isinstance(live_result, dict) else []
+    if traces:
+        return traces
+    return []
+
+
 def render_latest_trace(state: DashboardState) -> None:
     trace = state.latest_trace
     if not trace:
@@ -428,6 +493,41 @@ def render_latest_trace(state: DashboardState) -> None:
         </div>
         """
     )
+    traces = _trace_chain()
+    with st.popover(tr("Show reasoning trace", "Показать reasoning trace"), use_container_width=True):
+        st.caption(
+            tr(
+                "This is an explainable audit trail, not hidden chain-of-thought. It shows agent order, summaries, LLM metadata, fallbacks, and decisions.",
+                "Это объяснимый audit trail, а не скрытая chain-of-thought. Он показывает порядок агентов, summaries, LLM metadata, fallbacks и decisions.",
+            )
+        )
+        if traces:
+            for index, item in enumerate(traces, start=1):
+                agent_name = item.get("agent_name") or item.get("name") or f"agent_{index}"
+                st.markdown(f"**{index}. {agent_name}**")
+                st.write(_trace_summary_text(item))
+                st.caption(
+                    " | ".join(
+                        part
+                        for part in [
+                            f"status={item.get('status', 'success')}",
+                            f"llm={item.get('llm_provider') or 'none'}" if item.get("llm_used") else "llm=no",
+                            f"fallback={item.get('llm_fallback_used')}",
+                            f"cache_hit={item.get('cache_hit', False)}",
+                        ]
+                    )
+                )
+        elif trace:
+            st.markdown(f"**{getattr(trace, 'agent_name', 'Agent')}**")
+            st.write(getattr(trace, "output_summary", "Trace saved."))
+            st.caption(
+                f"status={getattr(trace, 'status', 'success')} | "
+                f"llm={getattr(trace, 'llm_provider', None) or 'none'} | "
+                f"fallback={getattr(trace, 'llm_fallback_used', False)}"
+            )
+        else:
+            st.info(tr("Run a goal plan or daily check-in first.", "Сначала запустите goal plan или daily check-in."))
+        st.page_link("pages/5_agent_traces.py", label=tr("Open full Agent Traces page", "Открыть полную страницу Agent Traces"))
 
 
 st.set_page_config(page_title="ViceMe", page_icon="VM", layout="wide")
@@ -443,8 +543,8 @@ render_panel(
         <h1 class="vm-home-title">{esc(tr("ViceMe is an adaptive AI life planner.", "ViceMe — адаптивный AI-планировщик жизни."))}</h1>
         <div class="vm-home-subtitle">
             {esc(tr(
-                "It turns real signals from profile, schedule, goals, check-ins, memory, RAG, calendar, weather, and LLM reasoning into realistic plans and adaptive next actions.",
-                "Система превращает реальные сигналы профиля, расписания, целей, чек-инов, памяти, RAG, календаря, погоды и LLM reasoning в реалистичные планы и адаптивные следующие действия."
+                "Set a goal → ViceMe generates a concrete plan: today's action + time blocks, a 7-day schedule, and monthly milestones — all fitted to your real free time, energy, and context.",
+                "Задайте цель → ViceMe генерирует конкретный план: действие на сегодня + блоки времени, расписание на 7 дней и вехи месяца — всё подстроено под ваше реальное свободное время, энергию и контекст."
             ))}
         </div>
     </section>
@@ -455,7 +555,10 @@ cta_cols = st.columns(3)
 with cta_cols[0]:
     st.page_link(primary_page, label=primary_label, use_container_width=True)
 with cta_cols[1]:
-    st.page_link("pages/5_agent_traces.py", label=tr("View traces", "Посмотреть трассировки"), use_container_width=True)
+    if state.plan:
+        st.page_link("pages/12_summary.py", label=tr("View full session summary", "Итоговый отчёт сессии"), use_container_width=True)
+    else:
+        st.page_link("pages/5_agent_traces.py", label=tr("View traces", "Посмотреть трассировки"), use_container_width=True)
 with cta_cols[2]:
     st.page_link("pages/6_memory_life_tree.py", label=tr("Open memory", "Открыть память"), use_container_width=True)
 

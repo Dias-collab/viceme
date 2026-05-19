@@ -24,7 +24,7 @@ The Streamlit prototype uses explicit user actions:
 - Connect Google Calendar;
 - Save response feedback.
 
-Agents do not directly change fixed user commitments. They create `ScheduleChangeProposal` objects. The orchestrator validates each proposal and either applies low-risk changes, asks for confirmation, or rejects invalid/high-risk changes.
+Agents do not directly change fixed user commitments. They create `ScheduleChangeProposal` objects. The Governance Agent validates each proposal and either applies low-risk changes, asks for confirmation, or rejects invalid/high-risk changes.
 
 ## PII Protection
 

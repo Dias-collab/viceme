@@ -111,6 +111,8 @@ def test_new_goal_flow_runs_all_required_agents():
         "knowledge_agent",
         "planning_agent",
     ]
+    ai_agent_names = {"context_agent", "feasibility_agent", "knowledge_agent", "planning_agent"}
+    assert ai_agent_names.issubset({trace["name"] for trace in result["agent_traces"]})
 
 
 def test_planning_agent_receives_knowledge_context():
@@ -159,6 +161,7 @@ def test_low_risk_proposal_auto_applied():
 
     assert result["action"] == "applied"
     assert result["decision_log"][0]["decision"] == "applied"
+    assert result["governance"]["agent_name"] == "governance_agent"
 
 
 def test_high_risk_proposal_requires_confirmation():

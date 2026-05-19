@@ -10,6 +10,7 @@ from app.agents.planning_agent import PlanningAgent
 from app.agents.profile_agent import ProfileAgent
 from app.agents.reflection_agent import ReflectionAgent
 from app.agents.feasibility_agent import FeasibilityAgent
+from app.agents.governance_agent import GovernanceAgent
 from app.db.repository import save_life_schedule, save_profile
 from app.db.repository import save_memory_edge
 from app.llm.provider_factory import get_llm_provider
@@ -27,9 +28,7 @@ from app.observability.run_metrics import record_run_metrics, start_timer
 from app.orchestrator.capacity import calculate_capacity
 from app.orchestrator.schedule_changes import (
     ScheduleChangeProposal,
-    apply_low_risk_proposal,
     create_proposal,
-    validate_proposal,
 )
 from app.orchestrator.state import AgentState, AgentTrigger
 from app.schemas.life_schedule import LifeSchedule
@@ -377,34 +376,14 @@ def run_schedule_update_flow(
     proposal: ScheduleChangeProposal | dict,
 ) -> dict:
     schedule = life_schedule if isinstance(life_schedule, LifeSchedule) else LifeSchedule.model_validate(life_schedule)
-    proposal_model = (
-        proposal if isinstance(proposal, ScheduleChangeProposal) else ScheduleChangeProposal.model_validate(proposal)
-    )
-    validated = validate_proposal(schedule, proposal_model)
-    if validated.status != "validated":
-        decision = {"decision": "rejected", "reason": "proposal failed validation"}
-        return {
-            "schedule": schedule.model_dump(mode="json"),
-            "proposal": validated.model_dump(mode="json"),
-            "action": "rejected",
-            "decision_log": [decision],
-        }
-    if validated.risk_level != "low" or validated.requires_user_confirmation:
-        decision = {"decision": "ask_user", "reason": "medium/high risk requires confirmation"}
-        return {
-            "schedule": schedule.model_dump(mode="json"),
-            "proposal": validated.model_dump(mode="json"),
-            "action": "ask_user",
-            "decision_log": [decision],
-        }
-
-    updated_schedule, applied = apply_low_risk_proposal(schedule, validated)
-    decision = {"decision": "applied", "reason": "low-risk proposal applied automatically"}
+    reviewed = GovernanceAgent().review_proposal(schedule, proposal)
+    decision = {"decision": reviewed.decision, "reason": reviewed.reason}
     return {
-        "schedule": updated_schedule.model_dump(mode="json"),
-        "proposal": applied.model_dump(mode="json"),
-        "action": "applied",
+        "schedule": reviewed.schedule.model_dump(mode="json"),
+        "proposal": reviewed.proposal.model_dump(mode="json"),
+        "action": reviewed.decision,
         "decision_log": [decision],
+        "governance": reviewed.audit_decision,
     }
 
 
@@ -594,32 +573,19 @@ def _process_schedule_change_proposals(
     schedule: LifeSchedule,
     proposals: list[dict],
 ) -> tuple[LifeSchedule, list[dict]]:
+    governance_agent = GovernanceAgent()
+    updated_schedule, reviewed = governance_agent.review_many(schedule, proposals)
     decisions: list[dict] = []
-    updated_schedule = schedule
-    for proposal_payload in proposals:
-        proposal = ScheduleChangeProposal.model_validate(proposal_payload)
-        validated = validate_proposal(updated_schedule, proposal)
-        if validated.status != "validated":
-            decision = "rejected"
-            reason = "proposal failed validation"
-            final_proposal = validated
-        elif validated.risk_level != "low" or validated.requires_user_confirmation:
-            # Changes touching sleep or work blocks are surfaced to the user rather than auto-applied.
-            # Silently modifying fixed commitments would erode user trust in the system.
-            decision = "ask_user"
-            reason = "medium/high risk requires confirmation"
-            final_proposal = validated
-        elif validated.change_type in {"add_block", "update_block", "remove_block"}:
-            updated_schedule, final_proposal = apply_low_risk_proposal(updated_schedule, validated)
-            decision = "applied"
-            reason = "low-risk schedule proposal applied automatically"
-        else:
-            final_proposal = validated
-            decision = "noted"
-            reason = "low-risk planning proposal recorded for the plan"
-
-        proposal_dict = final_proposal.model_dump(mode="json")
+    for item in reviewed:
+        proposal_dict = item.proposal.model_dump(mode="json")
         state.add_schedule_change_proposal(proposal_dict)
-        state.log_decision(proposal_dict, decision, reason)
-        decisions.append({"proposal": proposal_dict, "decision": decision, "reason": reason})
+        state.log_decision(proposal_dict, item.decision, item.reason)
+        decisions.append(
+            {
+                "proposal": proposal_dict,
+                "decision": item.decision,
+                "reason": item.reason,
+                "governance_agent": governance_agent.name,
+            }
+        )
     return updated_schedule, decisions

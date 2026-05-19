@@ -26,7 +26,7 @@ The MVP includes a basic bias-risk check for discriminatory recommendation marke
 
 ## Human Oversight
 
-Agents do not directly rewrite fixed user commitments. They create `ScheduleChangeProposal` objects. The orchestrator validates proposals and chooses:
+Agents do not directly rewrite fixed user commitments. They create `ScheduleChangeProposal` objects. The Governance Agent validates proposals and chooses:
 
 - `applied` for low-risk valid proposals;
 - `asked_user` for medium/high-risk proposals;

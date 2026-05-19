@@ -1,3 +1,11 @@
+"""
+Database session and schema management.
+
+Supports SQLite (default, zero-config) and PostgreSQL (production).
+Switch by setting DATABASE_URL=postgresql://user:pass@host:5432/viceme in .env.
+"""
+from __future__ import annotations
+
 from datetime import UTC, datetime
 
 from sqlalchemy import create_engine, inspect, text
@@ -7,11 +15,31 @@ from app.config import get_settings
 from app.db.models import Base
 
 
-engine = create_engine(get_settings().database_url, connect_args={"check_same_thread": False})
+def _build_engine():
+    url = get_settings().database_url
+    if url.startswith("sqlite"):
+        # SQLite: disable the same-thread check (Streamlit uses multiple threads)
+        return create_engine(url, connect_args={"check_same_thread": False})
+    # PostgreSQL / other: connection pool for multi-user deployment
+    return create_engine(
+        url,
+        pool_size=5,
+        max_overflow=10,
+        pool_timeout=30,
+        pool_recycle=1800,
+    )
+
+
+engine = _build_engine()
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+
+_is_sqlite: bool = get_settings().database_url.startswith("sqlite")
 
 
 def _archive_incompatible_tables() -> None:
+    """Rename legacy SQLite tables that are missing required columns."""
+    if not _is_sqlite:
+        return  # PostgreSQL: handled by proper migrations / create_all
     inspector = inspect(engine)
     table_names = inspector.get_table_names()
     if "life_schedules" in table_names:
@@ -34,6 +62,9 @@ def _archive_incompatible_tables() -> None:
 
 
 def _add_missing_columns() -> None:
+    """Add columns added in newer schema versions (SQLite-only backward-compat helper)."""
+    if not _is_sqlite:
+        return  # PostgreSQL: create_all with checkfirst handles fresh tables
     inspector = inspect(engine)
     table_columns = {
         table_name: {column["name"] for column in inspector.get_columns(table_name)}
