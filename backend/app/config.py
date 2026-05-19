@@ -13,7 +13,7 @@ class Settings(BaseSettings):
     database_url: str = "sqlite:///./viceme.db"
     llm_provider: str = "ollama"
     ollama_base_url: str = "http://localhost:11434"
-    ollama_model: str = "qwen3:4b"
+    ollama_model: str = "qwen3:0.6b"
     voice_provider: str = "mock"
     openai_api_key: str | None = None
     openai_model: str = "gpt-5-mini"

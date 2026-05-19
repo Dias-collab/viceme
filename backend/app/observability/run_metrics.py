@@ -8,7 +8,7 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from app.db.repository import save_run_metrics
-from app.observability.quota import quota_tracker
+from app.observability.quota import price_per_1m, quota_tracker
 
 
 def start_timer() -> tuple[datetime, float]:
@@ -82,10 +82,13 @@ def get_resource_snapshot(tokens_estimated: int = 0, traces: list[dict] | None =
         ),
         "api_quota_estimate": {
             "tokens": tokens_estimated,
-            "estimated_cost_usd": 0.0 if local_compute_used else _rough_cost_estimate(tokens_estimated),
+            "estimated_cost_usd": 0.0 if local_compute_used else _rough_cost_estimate(
+                tokens_estimated, provider or "", model
+            ),
+            "rate_per_1m_usd": 0.0 if local_compute_used else price_per_1m(provider or "", model),
             "local_compute_used": local_compute_used,
             "quota": "not_applicable" if local_compute_used else "estimated",
-            "note": "Rough estimate; local Ollama cost is normally 0.",
+            "note": "Real price per model. Local Ollama cost = $0.",
         },
     }
 
@@ -113,8 +116,9 @@ def _memory_mb() -> float:
         return 0.0
 
 
-def _rough_cost_estimate(tokens_estimated: int) -> float:
-    return round((tokens_estimated / 1_000_000) * 0.15, 6)
+def _rough_cost_estimate(tokens_estimated: int, provider: str = "", model: str | None = None) -> float:
+    rate = price_per_1m(provider, model)
+    return round((tokens_estimated / 1_000_000) * rate, 6)
 
 
 def _as_int(value: Any) -> int:

@@ -230,14 +230,14 @@ def _readiness(latest_profile: dict, values: dict[str, object]) -> tuple[int, li
 def render_profile_form() -> None:
     text = _copy()
     user_id = current_user_id()
+    active_user_id = user_id or "streamlit-demo-user"
     latest = None
-    if user_id:
-        init_db()
-        db = SessionLocal()
-        try:
-            latest = load_latest_profile(db, user_id)
-        finally:
-            db.close()
+    init_db()
+    db = SessionLocal()
+    try:
+        latest = load_latest_profile(db, active_user_id)
+    finally:
+        db.close()
 
     latest_profile = latest.profile_json if latest else {}
     prefs = latest_profile.get("preferences", {}) if latest_profile else {}
@@ -411,45 +411,44 @@ def render_profile_form() -> None:
 
         if save_clicked:
             if not user_id:
-                st.error(text["login"])
-            else:
-                profile = UserProfile(
-                    display_name=name or "Demo User",
-                    age=int(age),
-                    city=city or "Almaty",
-                    timezone=timezone or "Asia/Almaty",
-                    occupation=primary_role.lower(),
-                    work_status=primary_role.lower(),
-                    preferences={
-                        "primary_role": primary_role,
-                        "secondary_roles": secondary_roles,
-                        "wake_time": _time_text(wake_time),
-                        "sleep_time": _time_text(sleep_time),
-                        "work_start": _time_text(work_start),
-                        "work_end": _time_text(work_end),
-                        "commute_minutes": commute_minutes,
-                        "energy_pattern": focus_window,
-                        "low_energy_window": low_energy_window,
-                        "session_length": session_length,
-                        "recovery_need": recovery_need,
-                        "workload": workload,
-                        "plan_breakers": plan_breakers,
-                        "deadlines": deadlines,
-                        "strictness": planning_style,
-                        "block_style": block_style,
-                        "failure_response": failure_response,
-                        "baseline_summary": baseline,
-                    },
-                    health_constraints=[item.strip() for item in health_constraints.split(",") if item.strip()],
-                )
-                db = SessionLocal()
-                try:
-                    record = save_profile(db, profile, user_id=user_id)
-                    record_id = record.id
-                finally:
-                    db.close()
-                st.session_state["profile_baseline_summary"] = baseline
-                st.success(f"{text['saved']} #{record_id}.")
+                st.info("Demo mode: this profile will be saved locally under streamlit-demo-user.")
+            profile = UserProfile(
+                display_name=name or "Demo User",
+                age=int(age),
+                city=city or "Almaty",
+                timezone=timezone or "Asia/Almaty",
+                occupation=primary_role.lower(),
+                work_status=primary_role.lower(),
+                preferences={
+                    "primary_role": primary_role,
+                    "secondary_roles": secondary_roles,
+                    "wake_time": _time_text(wake_time),
+                    "sleep_time": _time_text(sleep_time),
+                    "work_start": _time_text(work_start),
+                    "work_end": _time_text(work_end),
+                    "commute_minutes": commute_minutes,
+                    "energy_pattern": focus_window,
+                    "low_energy_window": low_energy_window,
+                    "session_length": session_length,
+                    "recovery_need": recovery_need,
+                    "workload": workload,
+                    "plan_breakers": plan_breakers,
+                    "deadlines": deadlines,
+                    "strictness": planning_style,
+                    "block_style": block_style,
+                    "failure_response": failure_response,
+                    "baseline_summary": baseline,
+                },
+                health_constraints=[item.strip() for item in health_constraints.split(",") if item.strip()],
+            )
+            db = SessionLocal()
+            try:
+                record = save_profile(db, profile, user_id=active_user_id)
+                record_id = record.id
+            finally:
+                db.close()
+            st.session_state["profile_baseline_summary"] = baseline
+            st.success(f"{text['saved']} #{record_id}.")
 
         st.page_link("pages/2_life_schedule.py", label=text["schedule"], use_container_width=True)
 

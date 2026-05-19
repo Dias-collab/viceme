@@ -36,4 +36,16 @@ class OpenAIProvider(LLMProvider):
         )
         response.raise_for_status()
         payload = response.json()
+
+        # Track real token usage
+        usage = payload.get("usage") or {}
+        total_tokens = int(usage.get("total_tokens") or 0)
+        if total_tokens:
+            from app.observability.quota import quota_tracker
+            quota_tracker.record(
+                provider=self.provider_name,
+                model=self.model_name,
+                tokens=total_tokens,
+            )
+
         return str(payload["choices"][0]["message"]["content"]).strip()

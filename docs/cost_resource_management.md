@@ -44,3 +44,14 @@ quota: not_applicable
 - Budget alerts and hard caps.
 - Batch/offline agent jobs.
 - Queue-based LLM execution for long flows.
+
+
+Provider	Rate
+Ollama (local)	$0.00
+DeepSeek chat	$0.21/1M
+Gemini 1.5 Flash	$0.19/1M
+GPT-4o-mini	$0.38/1M
+GPT-5-mini	$0.80/1M
+Claude Haiku	$0.80/1M
+Claude Sonnet	$9.00/1M
+Claude Opus	$45.00/1M

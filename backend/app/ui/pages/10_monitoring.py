@@ -6,6 +6,7 @@ from typing import Any
 import pandas as pd
 import streamlit as st
 
+from app.observability.quota import PROVIDER_MODEL_PRICING, price_per_1m
 from app.db.repository import (
     load_latest_plan,
     load_latest_run_metrics,
@@ -126,6 +127,37 @@ with snapshot_cols[3]:
 daily_quota = latest_snapshot.get("daily_quota", {})
 with st.expander("Daily API quota tracking"):
     st.json(daily_quota)
+
+# ── Cost Calculator ──────────────────────────────────────────────────────────
+st.subheader("API Cost Calculator")
+st.caption("Estimated cost per provider/model based on real public pricing (blended input+output, USD per 1M tokens).")
+
+AVG_TOKENS_PER_PLAN = 1_500   # one full planning run (6 agents × ~250 tokens)
+calc_requests = st.slider("Simulated planning runs", min_value=1, max_value=500, value=50, step=10)
+
+pricing_rows = []
+for key, rate in sorted(PROVIDER_MODEL_PRICING.items(), key=lambda x: x[1]):
+    if ":" in key:
+        prov, mdl = key.split(":", 1)
+    else:
+        prov, mdl = key, "—"
+    total_tokens = calc_requests * AVG_TOKENS_PER_PLAN
+    cost = (total_tokens / 1_000_000) * rate
+    pricing_rows.append({
+        "Provider": prov,
+        "Model": mdl,
+        "Rate ($/1M tokens)": f"${rate:.2f}",
+        f"Cost for {calc_requests} runs": f"${cost:.4f}" if cost >= 0.0001 else "$0.0000 (local)",
+    })
+
+st.dataframe(pd.DataFrame(pricing_rows), use_container_width=True, hide_index=True)
+
+today_cost = daily_quota.get("estimated_cost_today", 0.0)
+today_tokens = daily_quota.get("tokens_today", 0)
+st.info(
+    f"**Today so far:** {today_tokens:,} tokens · **${today_cost:.6f} USD**  "
+    f"(tracked from live API calls — Ollama = $0)"
+)
 
 if st.button("Clear traces", use_container_width=True):
     db = SessionLocal()

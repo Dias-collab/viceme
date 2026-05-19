@@ -69,6 +69,47 @@ flowchart TD
     GA --> DB
 ```
 
+## Simplified logic
+Пользователь вводит цель
+        │
+        ▼
+   Auth Modal → проверка user_id
+        │
+        ▼
+  Goal Planning UI (3_goal_planning.py)
+        │
+        ▼
+  POST /api/plans (FastAPI)
+        │  guardrails + validation
+        ▼
+  orchestrator/graph.py ──── AgentState (общий контекст)
+        │
+        ├─ 1. ContextAgent    → читает профиль + расписание из DB
+        │                     → запрашивает погоду через MCP
+        │
+        ├─ 2. KnowledgeAgent  → RAG поиск в ChromaDB
+        │                     → возвращает top-3 принципа планирования
+        │
+        ├─ 3. PlanningAgent   → LLM (qwen3:0.6b / API)
+        │                     → генерирует: today action + week + milestones
+        │                     → safe_llm_json_call (fallback если JSON сломан)
+        │
+        ├─ 4. FeasibilityAgent → LLM → проверяет реалистичность
+        │                      → capacity.py считает overload risk (без LLM)
+        │
+        ├─ 5. GovernanceAgent  → LLM → финальная валидация
+        │                      → если план нарушает правила → reject
+        │
+        └─ 6. LifeScheduleAgent → LLM → раскладывает по временным блокам
+                │
+                ▼
+        save_run_metrics → DB
+        quota_tracker.record() → токены + стоимость
+        TraceRecord → каждый агент залогирован
+                │
+                ▼
+        Ответ → UI показывает план
+
 ## Layering
 
 Deterministic Services:
@@ -214,3 +255,7 @@ class ScheduleChangeProposal(BaseModel):
 ## Persistence
 
 SQLite stores profiles, goals, life schedules, feedback, progress logs, behavior memories, memory graph nodes and edges, and agent traces. ChromaDB stores planning knowledge and personal memory observations.
+
+
+
+

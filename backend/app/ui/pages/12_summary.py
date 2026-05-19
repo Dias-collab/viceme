@@ -48,6 +48,27 @@ def _h(markup: str) -> None:
     st.markdown(markup, unsafe_allow_html=True)
 
 
+def _record_payload(record) -> dict:
+    payload = getattr(record, "payload", None)
+    return payload if isinstance(payload, dict) else {}
+
+
+def _goal_from_plan(record):
+    if not record:
+        return None
+    payload = _record_payload(record)
+    goal = payload.get("goal")
+    if isinstance(goal, dict):
+        return goal.get("title") or getattr(record, "title", None)
+    return goal or payload.get("title") or getattr(record, "title", None)
+
+
+def _target_date_from_plan(record):
+    if not record:
+        return None
+    return _record_payload(record).get("target_date")
+
+
 user_id = current_user_id()
 
 # ── Load all data ──────────────────────────────────────────────────────────────
@@ -69,9 +90,8 @@ if user_id:
     finally:
         db.close()
 
-backend_result = st.session_state.get("backend_plan_result") or (
-    (plan_rec.payload or {}).get("backend_result") if plan_rec and isinstance(plan_rec.payload, dict) else None
-)
+backend_result_candidate = st.session_state.get("backend_plan_result") or _record_payload(plan_rec).get("backend_result")
+backend_result = backend_result_candidate if isinstance(backend_result_candidate, dict) else None
 profile_json = profile_rec.profile_json if profile_rec else {}
 schedule_blocks = (schedule_rec.blocks_json or {}) if schedule_rec else {}
 schedule_metrics = (schedule_rec.metrics_json or {}) if schedule_rec else {}
@@ -85,10 +105,7 @@ with c1:
 with c2:
     metric_card(_t("Schedule", "Расписание"), _t("✓ Created", "✓ Создано") if schedule_rec else _t("✗ Missing", "✗ Отсутствует"), _t("day template", "шаблон дня"))
 with c3:
-    goal_title = ""
-    if plan_rec:
-        p = plan_rec.payload or {}
-        goal_title = str(p.get("goal") or plan_rec.title or "")[:28]
+    goal_title = str(_goal_from_plan(plan_rec) or "")[:28]
     metric_card(_t("Goal", "Цель"), _t("✓ Set", "✓ Задана") if plan_rec else _t("✗ Missing", "✗ Отсутствует"), goal_title or _t("no plan yet", "плана ещё нет"))
 with c4:
     checkin_val = _t("✓ Done", "✓ Выполнен") if progress_rec else _t("✗ None yet", "✗ Ещё нет")
@@ -156,8 +173,8 @@ with mid_col:
 with right_col:
     st.subheader(_t("Your Goal Plan", "Ваш план по цели"))
     if backend_result:
-        goal = (plan_rec.payload or {}).get("goal", "") if plan_rec else ""
-        deadline = (plan_rec.payload or {}).get("target_date", "") if plan_rec else ""
+        goal = _goal_from_plan(plan_rec) or ""
+        deadline = _target_date_from_plan(plan_rec) or ""
         risk = feasibility.get("overload_risk", "—").title()
         score = feasibility.get("feasibility_score", 0)
         try:
@@ -266,8 +283,8 @@ export_payload = {
     "profile": profile_json,
     "schedule": {"blocks": schedule_blocks, "metrics": schedule_metrics},
     "goal_plan": {
-        "goal": (plan_rec.payload or {}).get("goal") if plan_rec else None,
-        "target_date": (plan_rec.payload or {}).get("target_date") if plan_rec else None,
+        "goal": _goal_from_plan(plan_rec),
+        "target_date": _target_date_from_plan(plan_rec),
         "planning": planning,
         "feasibility": feasibility,
     },

@@ -845,7 +845,10 @@ def apply_theme() -> None:
 
 def _render_agent_badge() -> None:
     trace_result = st.session_state.get("latest_agent_trace_result") or {}
-    traces = trace_result.get("agent_traces") or []
+    traces = trace_result.get("agent_traces") if isinstance(trace_result, dict) else []
+    traces = traces or []
+    if not isinstance(traces, list):
+        traces = []
     if not traces:
         return
 

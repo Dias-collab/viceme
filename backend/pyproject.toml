@@ -14,6 +14,7 @@ dependencies = [
   "requests>=2.31.0",
   "apscheduler>=3.10.4",
   "streamlit>=1.34.0",
+  "extra-streamlit-components>=0.1.60",
   "pytest>=8.0.0",
   "mcp>=1.0.0",
   "sentence-transformers>=2.7.0",

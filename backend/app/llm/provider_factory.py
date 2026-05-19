@@ -48,6 +48,18 @@ class ClaudeProvider(OpenAIProvider):
         )
         response.raise_for_status()
         payload = response.json()
+
+        # Track real token usage (Claude returns input_tokens + output_tokens)
+        usage = payload.get("usage") or {}
+        total_tokens = int(usage.get("input_tokens") or 0) + int(usage.get("output_tokens") or 0)
+        if total_tokens:
+            from app.observability.quota import quota_tracker
+            quota_tracker.record(
+                provider="claude",
+                model=self.model_name,
+                tokens=total_tokens,
+            )
+
         content = payload.get("content", [])
         if content and isinstance(content, list):
             return str(content[0].get("text", "")).strip()

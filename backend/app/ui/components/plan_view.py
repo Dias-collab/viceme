@@ -170,7 +170,8 @@ def _generate_backend_plan(
 def _latest_backend_plan_payload(latest_plan) -> dict | None:
     if not latest_plan or not isinstance(latest_plan.payload, dict):
         return None
-    return latest_plan.payload.get("backend_result")
+    backend_result = latest_plan.payload.get("backend_result")
+    return backend_result if isinstance(backend_result, dict) else None
 
 
 def _retrieve_knowledge(goal: str) -> dict:
@@ -536,20 +537,21 @@ def _render_used_from(profile: dict, context: dict, knowledge: dict, capacity: d
 
 def render_plan_view() -> None:
     user_id = current_user_id()
+    active_user_id = user_id or "streamlit-demo-user"
     latest_plan = None
     latest_profile_payload = _default_profile()
-    if user_id:
-        init_db()
-        db = SessionLocal()
-        try:
-            latest_plan = load_latest_plan(db, user_id)
-            latest_profile = load_latest_profile(db, user_id)
-            if latest_profile and latest_profile.profile_json:
-                latest_profile_payload = latest_profile.profile_json
-        finally:
-            db.close()
+    init_db()
+    db = SessionLocal()
+    try:
+        latest_plan = load_latest_plan(db, active_user_id)
+        latest_profile = load_latest_profile(db, active_user_id)
+        if latest_profile and latest_profile.profile_json:
+            latest_profile_payload = latest_profile.profile_json
+    finally:
+        db.close()
 
-    backend_result = st.session_state.get("backend_plan_result") or _latest_backend_plan_payload(latest_plan)
+    backend_result_candidate = st.session_state.get("backend_plan_result") or _latest_backend_plan_payload(latest_plan)
+    backend_result = backend_result_candidate if isinstance(backend_result_candidate, dict) else None
 
     form_col, info_col, result_col = st.columns([1.0, 1.0, 1.5])
 
@@ -590,25 +592,24 @@ def render_plan_view() -> None:
             st.session_state["minimum_result"] = minimum_result
             st.session_state["target_date"] = target_date.isoformat()
             if not user_id:
-                st.error(_t("Login first to save the plan.", "Войдите, чтобы сохранить план."))
-            else:
-                try:
-                    with st.spinner(_t("Running agents...", "Запускаю агентов...")):
-                        result, record_id = _generate_backend_plan(
-                            user_id=user_id,
-                            goal=goal,
-                            target_date=target_date.isoformat(),
-                            intensity=intensity,
-                            success_criteria=success_criteria,
-                            minimum_result=minimum_result,
-                            category=category,
-                        )
-                    st.session_state["backend_plan_result"] = result
-                    st.session_state["latest_agent_trace_result"] = result
-                    backend_result = result
-                    st.success(_t(f"Plan saved #{record_id}.", f"План #{record_id} сохранен."))
-                except Exception as exc:
-                    st.error(f"Could not generate plan: {exc}")
+                st.info("Demo mode: this plan will run locally under streamlit-demo-user.")
+            try:
+                with st.spinner("Running agents..."):
+                    result, record_id = _generate_backend_plan(
+                        user_id=active_user_id,
+                        goal=goal,
+                        target_date=target_date.isoformat(),
+                        intensity=intensity,
+                        success_criteria=success_criteria,
+                        minimum_result=minimum_result,
+                        category=category,
+                    )
+                st.session_state["backend_plan_result"] = result
+                st.session_state["latest_agent_trace_result"] = result
+                backend_result = result
+                st.success(f"Plan saved #{record_id}.")
+            except Exception as exc:
+                st.error(f"Could not generate plan: {exc}")
 
     current_goal = st.session_state.get("current_goal", "Finish capstone project and prepare demo video")
     target_date_value = st.session_state.get("target_date", (date.today() + timedelta(days=7)).isoformat())

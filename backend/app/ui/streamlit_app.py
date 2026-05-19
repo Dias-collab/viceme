@@ -19,7 +19,7 @@ from app.db.repository import (
     load_latest_progress_log,
 )
 from app.db.session import SessionLocal, init_db
-from app.ui.auth import current_user_id
+from app.ui.auth import current_user_id, require_auth
 from app.ui.theme import app_language, apply_theme
 
 
@@ -532,6 +532,7 @@ def render_latest_trace(state: DashboardState) -> None:
 
 st.set_page_config(page_title="ViceMe", page_icon="VM", layout="wide")
 apply_theme()
+require_auth()
 
 state = load_dashboard_state()
 primary_label, primary_page = next_action(state)

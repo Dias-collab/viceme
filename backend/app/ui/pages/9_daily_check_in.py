@@ -17,6 +17,7 @@ from app.ui.theme import app_language, apply_theme, metric_card, page_header
 st.set_page_config(page_title="ViceMe Daily Check-in", page_icon="VM", layout="wide")
 apply_theme()
 user_id = require_auth()
+active_user_id = user_id or "streamlit-demo-user"
 if app_language() == "RU":
     page_header("Цикл рефлексии", "Ежедневный чек-ин", "Запишите, что произошло сегодня, сохраните прогресс и дайте системе адаптировать план на завтра.")
 else:
@@ -224,7 +225,7 @@ def _goal_title_from_payload(payload: Any, fallback_title: str = "") -> str:
 
 db = SessionLocal()
 try:
-    latest_plan = load_latest_plan(db, user_id) if user_id else None
+    latest_plan = load_latest_plan(db, active_user_id)
 finally:
     db.close()
 
@@ -284,56 +285,56 @@ with st.form("daily_check_in_form"):
 
 if submitted:
     if not user_id:
-        st.error(_t("Login or register before saving a daily check-in.", "Войдите или зарегистрируйтесь перед сохранением чек-ина."))
-    else:
-        completed_tasks = _split_tasks(completed_raw)
-        missed_tasks = _split_tasks(missed_raw)
-        feedback = {
-            "date": date.today().isoformat(),
-            "completed_tasks": completed_tasks,
-            "missed_tasks": missed_tasks,
-            "energy_score": energy,
-            "mood": mood,
-            "stress_score": stress,
-            "sleep_quality": sleep_quality,
-            "notes": notes,
-        }
-        goal = {"title": today_plan or current_goal or "Daily check-in", "source": "daily_check_in"}
-        plan = {
-            "today_plan": today_plan,
-            "completed_tasks": completed_tasks,
-            "missed_tasks": missed_tasks,
-        }
+        st.info("Demo mode: this check-in will run locally under streamlit-demo-user.")
+    completed_tasks = _split_tasks(completed_raw)
+    missed_tasks = _split_tasks(missed_raw)
+    feedback = {
+        "date": date.today().isoformat(),
+        "completed_tasks": completed_tasks,
+        "missed_tasks": missed_tasks,
+        "energy_score": energy,
+        "mood": mood,
+        "stress_score": stress,
+        "sleep_quality": sleep_quality,
+        "notes": notes,
+    }
+    goal = {"title": today_plan or current_goal or "Daily check-in", "source": "daily_check_in"}
+    plan = {
+        "today_plan": today_plan,
+        "completed_tasks": completed_tasks,
+        "missed_tasks": missed_tasks,
+    }
 
-        db = SessionLocal()
-        try:
-            save_consent(
-                db,
-                Consent(user_id=user_id, consent_type="daily_checkins_improve_future_plans", granted=bool(consent_memory)),
-            )
-            schedule = _schedule_from_record(load_latest_life_schedule(db, user_id), user_id)
-            previous_memory = _memory_context(load_behavior_memories(db, user_id))
-            result = run_daily_reflection_flow(
-                life_schedule=schedule,
-                feedback=feedback,
-                goal=goal,
-                plan=plan,
-                previous_memory=previous_memory,
-                db=db,
-            )
-        except Exception as exc:
-            st.error(f"Daily reflection failed: {exc}")
-            result = None
-        finally:
-            db.close()
+    db = SessionLocal()
+    try:
+        save_consent(
+            db,
+            Consent(user_id=active_user_id, consent_type="daily_checkins_improve_future_plans", granted=bool(consent_memory)),
+        )
+        schedule = _schedule_from_record(load_latest_life_schedule(db, active_user_id), active_user_id)
+        previous_memory = _memory_context(load_behavior_memories(db, active_user_id))
+        result = run_daily_reflection_flow(
+            life_schedule=schedule,
+            feedback=feedback,
+            goal=goal,
+            plan=plan,
+            previous_memory=previous_memory,
+            db=db,
+        )
+    except Exception as exc:
+        st.error(f"Daily reflection failed: {exc}")
+        result = None
+    finally:
+        db.close()
 
-        if result:
-            st.session_state["daily_checkin_result"] = result
-            st.session_state["latest_agent_trace_result"] = result
-            st.session_state["tomorrow_plan"] = result.get("planning", {}).get("daily_plan", {})
+    if result:
+        st.session_state["daily_checkin_result"] = result
+        st.session_state["latest_agent_trace_result"] = result
+        st.session_state["tomorrow_plan"] = result.get("planning", {}).get("daily_plan", {})
         st.success(_t("Daily reflection saved. ProgressLog, BehaviorMemory, and tomorrow adjustment are now available.", "Рефлексия сохранена. ProgressLog, BehaviorMemory и адаптация плана на завтра доступны."))
 
-result = st.session_state.get("daily_checkin_result")
+result_candidate = st.session_state.get("daily_checkin_result")
+result = result_candidate if isinstance(result_candidate, dict) else None
 if result:
     persistence = result.get("memory_persistence", {})
     reflection = result.get("reflection", {})

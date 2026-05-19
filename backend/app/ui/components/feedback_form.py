@@ -21,6 +21,7 @@ def _t(en: str, ru: str) -> str:
 
 def render_feedback_form() -> None:
     user_id = current_user_id()
+    active_user_id = user_id or "streamlit-demo-user"
     progress = load_json("data/mock_progress.json", [])
     latest = progress[0] if progress else {"goal_title": "No goal yet", "rating": 3, "note": "No reflection recorded."}
     latest_db_log = None
@@ -104,30 +105,29 @@ def render_feedback_form() -> None:
 
         if save_clicked:
             if not user_id:
-                st.error(_t("Login first to save progress logs to DB.", "Войдите, чтобы сохранить progress logs."))
-            else:
-                missed_tasks = [item.strip() for item in missed.split(",") if item.strip()]
-                log = ProgressLog(
-                    user_id=user_id,
-                    date=date.today(),
-                    completed_tasks=["reflection submitted"],
-                    missed_tasks=missed_tasks,
-                    energy_score=int(rating),
-                    mood="reflected",
-                    stress_score=3,
-                    sleep_quality=3,
-                    notes=reflection,
-                )
-                db = SessionLocal()
-                try:
-                    record = save_progress_log(db, log)
-                    new_memories = extract_behavior_memories(log)
-                    for memory in new_memories:
-                        save_behavior_memory(db, memory)
-                        upsert_memory_to_chroma(memory)
-                finally:
-                    db.close()
-                st.success(_t(f"Progress log #{record.id} saved and linked to this user.", f"Progress log #{record.id} сохранен и связан с пользователем."))
+                st.info("Demo mode: progress will be saved locally under streamlit-demo-user.")
+            missed_tasks = [item.strip() for item in missed.split(",") if item.strip()]
+            log = ProgressLog(
+                user_id=active_user_id,
+                date=date.today(),
+                completed_tasks=["reflection submitted"],
+                missed_tasks=missed_tasks,
+                energy_score=int(rating),
+                mood="reflected",
+                stress_score=3,
+                sleep_quality=3,
+                notes=reflection,
+            )
+            db = SessionLocal()
+            try:
+                record = save_progress_log(db, log)
+                new_memories = extract_behavior_memories(log)
+                for memory in new_memories:
+                    save_behavior_memory(db, memory)
+                    upsert_memory_to_chroma(memory)
+            finally:
+                db.close()
+            st.success(f"Progress log #{record.id} saved.")
 
     with right:
         _render_html(

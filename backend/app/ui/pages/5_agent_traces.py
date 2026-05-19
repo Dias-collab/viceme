@@ -31,14 +31,19 @@ def _demo_trace_result() -> dict:
         ],
         "agent_traces": [
             {
-                "name": "profile_agent",
+                "name": "profile_service",
                 "input": "Raw profile form values",
-                "output": json.dumps({"action": "normalized profile", "fields": ["age", "city", "timezone"]}),
+                "output": json.dumps({"action": "deterministically normalized profile", "fields": ["age", "city", "timezone"]}),
             },
             {
-                "name": "life_schedule_agent",
+                "name": "life_schedule_service",
                 "input": "Wake/sleep/work/commute answers",
-                "output": json.dumps({"action": "built weekday and weekend blocks", "warnings": ["No recovery block after work."]}),
+                "output": json.dumps({"action": "deterministically built weekday and weekend blocks", "warnings": ["No recovery block after work."]}),
+            },
+            {
+                "name": "context_agent",
+                "input": "Profile, life schedule, goal, date",
+                "output": json.dumps({"action": "collected weather, calendar, and city context", "warnings": ["Rain may affect commute."]}),
             },
             {
                 "name": "feasibility_agent",
@@ -73,10 +78,21 @@ def _demo_trace_result() -> dict:
                 "llm_prompt_preview": "You are VICEME Planning Agent...",
                 "llm_response_preview": '{"weekly_plan":["Protect minimum session."]}',
             },
+            {
+                "name": "governance_agent",
+                "input": "ScheduleChangeProposal from Planning/Reflection",
+                "output": json.dumps(
+                    {
+                        "action": "validated proposal and applied low-risk recovery block",
+                        "decision": "applied",
+                        "reason": "low-risk proposal applied automatically",
+                    }
+                ),
+            },
         ],
         "schedule_change_proposals": [
             {
-                "agent_name": "reflection_agent",
+                "agent_name": "governance_agent",
                 "change_type": "add_block",
                 "proposed_change": {
                     "title": "Recovery",
@@ -88,7 +104,19 @@ def _demo_trace_result() -> dict:
                 "confidence": 0.82,
                 "risk_level": "low",
                 "requires_user_confirmation": False,
-                "status": "validated",
+                "status": "applied",
+            }
+        ],
+        "proposal_decisions": [
+            {
+                "proposal": {
+                    "change_type": "add_block",
+                    "proposed_change": {"title": "Recovery", "category": "rest"},
+                    "status": "applied",
+                },
+                "decision": "applied",
+                "reason": "low-risk proposal applied automatically",
+                "governance_agent": "governance_agent",
             }
         ],
         "created_at": datetime.now(UTC).isoformat(),
@@ -96,7 +124,8 @@ def _demo_trace_result() -> dict:
 
 
 def _trace_result() -> dict:
-    return st.session_state.get("latest_agent_trace_result") or _demo_trace_result()
+    result = st.session_state.get("latest_agent_trace_result")
+    return result if isinstance(result, dict) else _demo_trace_result()
 
 
 def _agent_action(trace: dict) -> str:
@@ -134,6 +163,18 @@ def _status(index: int, trace: dict) -> str:
     if "warning" in output or "risk" in output:
         return "warning"
     return "completed"
+
+
+def _proposal_decision(result: dict, proposal: dict) -> tuple[str, str]:
+    for item in result.get("proposal_decisions", []):
+        item_proposal = item.get("proposal", {})
+        if (
+            item_proposal.get("change_type") == proposal.get("change_type")
+            and item_proposal.get("proposed_change", {}).get("title")
+            == proposal.get("proposed_change", {}).get("title")
+        ):
+            return str(item.get("decision", proposal.get("status", "proposed"))), str(item.get("reason", ""))
+    return str(proposal.get("status", "proposed")), ""
 
 
 def _llm_badge(trace: dict) -> str:
@@ -232,10 +273,11 @@ with proposal_col:
     if proposals:
         for proposal in proposals:
             title = proposal.get("change_type", "proposal")
-            status = proposal.get("status", "proposed")
+            decision, decision_reason = _proposal_decision(result, proposal)
             confidence = float(proposal.get("confidence", 0.0))
             change = proposal.get("proposed_change", {})
             requires_confirm = _t("confirmation required", "требует подтверждения") if proposal.get("requires_user_confirmation") else _t("no confirmation required", "подтверждение не нужно")
+            governance_label = proposal.get("agent_name") or "governance_agent"
             st.markdown(
                 f"""
                 <div class="vm-soft-panel">
@@ -246,8 +288,10 @@ with proposal_col:
                     <div class="vm-card-note">
                         {_t("Risk", "Риск")}: {proposal.get("risk_level", "unknown")}
                         | {_t("Confidence", "Уверенность")}: {confidence:.0%}
-                        | {_t("Decision", "Решение")}: {status}, {requires_confirm}
+                        | {_t("Decision", "Решение")}: {decision}, {requires_confirm}
+                        | Governance: {governance_label}
                     </div>
+                    <div class="vm-card-note">{decision_reason}</div>
                 </div>
                 """,
                 unsafe_allow_html=True,
