@@ -12,6 +12,11 @@ from urllib.request import urlopen
 import streamlit as st
 
 from app.api import routes_calendar as calendar_routes
+from app.db.repository import load_latest_life_schedule, load_latest_plan
+from app.db.session import SessionLocal, init_db
+from app.mcp.calendar_client import export_planned_blocks_ics, move_tasks_to_free_slots, suggest_free_slots
+from app.schemas.life_schedule import LifeSchedule
+from app.ui.auth import current_user_id
 from app.ui.theme import app_language, apply_theme, metric_card, page_header
 
 
@@ -76,6 +81,71 @@ def _events(target_date: date, days: int) -> dict:
         "holidays": calendar_routes._holiday_events_for_range(target_date, days),
         "source": "production_calendar_fallback",
         "warning": _backend_error,
+    }
+
+
+def _user_schedule() -> LifeSchedule | None:
+    user_id = current_user_id() or "streamlit-demo-user"
+    init_db()
+    db = SessionLocal()
+    try:
+        record = load_latest_life_schedule(db, user_id)
+        if record is None:
+            return None
+        blocks = record.blocks_json or {}
+        metrics = record.metrics_json or {}
+        return LifeSchedule.model_validate(
+            {
+                "user_id": record.user_id,
+                "schedule_name": record.schedule_name,
+                "timezone": record.timezone,
+                "weekday_blocks": blocks.get("weekday_blocks", []),
+                "weekend_blocks": blocks.get("weekend_blocks", []),
+                "flexible_windows": blocks.get("flexible_windows", []),
+                "total_sleep_minutes": metrics.get("total_sleep_minutes", 0),
+                "total_work_minutes": metrics.get("total_work_minutes", 0),
+                "total_free_minutes": metrics.get("total_free_minutes", 0),
+                "overload_threshold_minutes": metrics.get("overload_threshold_minutes", 600),
+                "warnings": metrics.get("warnings", []),
+            }
+        )
+    finally:
+        db.close()
+
+
+def _latest_goal_tasks() -> list[str]:
+    user_id = current_user_id() or "streamlit-demo-user"
+    init_db()
+    db = SessionLocal()
+    try:
+        record = load_latest_plan(db, user_id)
+    finally:
+        db.close()
+    if record is None:
+        return ["Goal focus block"]
+    payload = record.payload if isinstance(record.payload, dict) else {}
+    backend_result = payload.get("backend_result") if isinstance(payload.get("backend_result"), dict) else {}
+    planning = backend_result.get("planning", {}) if isinstance(backend_result, dict) else {}
+    daily = planning.get("daily_plan", {}) if isinstance(planning, dict) else {}
+    tasks: list[str] = []
+    if isinstance(daily, dict):
+        for key in ("minimum", "normal"):
+            tasks.extend(str(item) for item in daily.get(key, []) if item)
+    return tasks[:3] or [str(payload.get("goal") or record.title or "Goal focus block")]
+
+
+def _freebusy_with_user_schedule(target_date: date) -> dict:
+    payload = _freebusy(target_date)
+    schedule = _user_schedule()
+    if schedule is None:
+        return payload
+    availability = suggest_free_slots(schedule, payload.get("busy_slots", []))
+    return {
+        **payload,
+        "busy_slots": availability["busy_slots"],
+        "blocked_slots": availability.get("blocked_slots", []),
+        "available_slots": availability["available_slots"],
+        "source_schedule": "user_life_schedule",
     }
 
 

@@ -114,16 +114,18 @@ def missed_checkin_job(user_id: str, db: Session | None = None) -> dict:
     with _session_scope(db) as session:
         latest_log = load_latest_progress_log(session, user_id)
         today = date.today()
-        if latest_log and latest_log.date == today.isoformat():
+        if latest_log and latest_log.date == today.isoformat() and latest_log.source not in {"morning_checkin"}:
             decision = {
                 "job": "missed_checkin",
                 "user_id": user_id,
                 "created_progress_log": False,
-                "autonomous_decision": "Check-in already exists for today; no conservative adaptation needed.",
+                "autonomous_decision": "Evening check-in already exists for today; no conservative adaptation needed.",
             }
             _log_autonomous_decision(session, "missed_checkin_job", decision)
             return decision
 
+        latest_plan = load_latest_plan(session, user_id)
+        task_to_move = _task_to_move_from_plan(latest_plan)
         progress_log = ProgressLog(
             user_id=user_id,
             date=today,
@@ -133,40 +135,113 @@ def missed_checkin_job(user_id: str, db: Session | None = None) -> dict:
             mood="unknown",
             stress_score=3,
             sleep_quality=3,
-            notes="Autonomous missed check-in event. Do not invent completed tasks.",
+            notes=(
+                "Autonomous missed check-in event. Do not invent completed tasks. "
+                f"Unmarked task to carry forward: {task_to_move}."
+            ),
             source="missed_checkin",
         )
         progress_record = save_progress_log(session, progress_log)
-        memory = BehaviorMemory(
-            user_id=user_id,
-            observation="User missed the daily check-in; tomorrow's workload should be reduced slightly.",
-            category="event",
-            confidence=0.68,
-            source="missed_checkin",
-        )
-        memory_record = save_behavior_memory(session, memory)
-        save_memory_node_record(session, behavior_memory_to_node(memory))
-        chroma = upsert_memory_to_chroma(memory)
-        proposal = create_proposal(
-            agent_name="autonomous_scheduler",
-            change_type="lower_intensity",
-            proposed_change={"tomorrow_workload": "slightly_reduced", "do_not_invent_completed_tasks": True},
-            reason="No check-in was received by 22:00, so tomorrow should be planned conservatively.",
-            confidence=0.72,
-            risk_level="low",
-        )
+        memories = [
+            BehaviorMemory(
+                user_id=user_id,
+                observation="User missed the daily check-in; tomorrow's workload should be reduced slightly.",
+                category="event",
+                confidence=0.68,
+                source="missed_checkin",
+            ),
+            BehaviorMemory(
+                user_id=user_id,
+                observation=(
+                    "When tasks are not marked by evening, carry one task forward, lower intensity, "
+                    "and add recovery instead of assuming completion."
+                ),
+                category="pattern",
+                confidence=0.76,
+                source="missed_checkin",
+            ),
+        ]
+        memory_records = []
+        chroma_records = []
+        for memory in memories:
+            memory_record = save_behavior_memory(session, memory)
+            memory_records.append(memory_record.id)
+            save_memory_node_record(session, behavior_memory_to_node(memory))
+            chroma_records.append(upsert_memory_to_chroma(memory))
+        proposals = _missed_checkin_proposals(task_to_move)
         decision = {
             "job": "missed_checkin",
             "user_id": user_id,
             "created_progress_log": True,
             "progress_log_id": progress_record.id,
-            "behavior_memory_id": memory_record.id,
-            "chroma_upsert": chroma,
-            "schedule_change_proposal": proposal.model_dump(mode="json"),
-            "autonomous_decision": "Created missed check-in event and reduced tomorrow workload slightly.",
+            "behavior_memory_id": memory_records[0],
+            "behavior_memory_ids": memory_records,
+            "chroma_upsert": chroma_records[0],
+            "chroma_upserts": chroma_records,
+            "task_to_move": task_to_move,
+            "schedule_change_proposal": proposals[0].model_dump(mode="json"),
+            "schedule_change_proposals": [proposal.model_dump(mode="json") for proposal in proposals],
+            "autonomous_decision": (
+                "Created missed check-in event, carried one task forward, reduced tomorrow workload, "
+                "proposed recovery, and recorded the pattern."
+            ),
         }
         _log_autonomous_decision(session, "missed_checkin_job", decision)
         return decision
+
+
+def _task_to_move_from_plan(latest_plan) -> str:
+    if latest_plan is None:
+        return "unconfirmed planned task"
+    payload = latest_plan.payload if isinstance(latest_plan.payload, dict) else {}
+    backend_result = payload.get("backend_result") if isinstance(payload.get("backend_result"), dict) else {}
+    planning = backend_result.get("planning", {}) if isinstance(backend_result, dict) else {}
+    daily = planning.get("daily_plan", {}) if isinstance(planning, dict) else {}
+    for key in ("minimum", "normal", "overachievement"):
+        items = daily.get(key, []) if isinstance(daily, dict) else []
+        if items:
+            return str(items[0])
+    return str(payload.get("goal") or latest_plan.title or "unconfirmed planned task")
+
+
+def _missed_checkin_proposals(task_to_move: str):
+    return [
+        create_proposal(
+            agent_name="autonomous_scheduler",
+            change_type="lower_intensity",
+            proposed_change={"tomorrow_workload": "minimum", "do_not_invent_completed_tasks": True},
+            reason="No evening task confirmation was received, so tomorrow should be planned conservatively.",
+            confidence=0.78,
+            risk_level="low",
+        ),
+        create_proposal(
+            agent_name="autonomous_scheduler",
+            change_type="add_block",
+            proposed_change={
+                "title": "Recovery after missed check-in",
+                "category": "rest",
+                "start_time": "18:30",
+                "end_time": "19:00",
+                "is_fixed": False,
+                "notes": "Added because the system did not receive evening progress confirmation.",
+            },
+            reason="Missing check-in can signal fatigue or overload; protect recovery before adding work.",
+            confidence=0.72,
+            risk_level="low",
+        ),
+        create_proposal(
+            agent_name="autonomous_scheduler",
+            change_type="update_block",
+            target_block_id="Goal task",
+            proposed_change={
+                "title": task_to_move,
+                "notes": "Carried forward automatically because it was not confirmed complete.",
+            },
+            reason="The planned task was not marked complete, so it should be moved to tomorrow rather than forgotten.",
+            confidence=0.7,
+            risk_level="medium",
+        )
+    ]
 
 
 @contextmanager

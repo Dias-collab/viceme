@@ -69,6 +69,30 @@ def test_impossible_goal_remains_high_risk_even_if_llm_says_possible():
     assert "Goal appears impossible" in payload["warnings"][0]
 
 
+def test_three_free_days_capacity_signal_is_not_marked_impossible():
+    llm = StaticLLM(
+        {
+            "feasibility_score": 0.82,
+            "overload_risk": "low",
+            "reasoning": "The user has useful available time.",
+            "missing_information": [],
+            "recommended_scope_change": "Use the free days for focused sessions.",
+        }
+    )
+
+    result = FeasibilityAgent(llm).run(
+        {
+            "goal": {"title": "I have 3 days free to study Python basics"},
+            "context": {"capacity": {"goal_capacity_minutes": 120, "sleep_minutes": 480}},
+        }
+    )
+    payload = json.loads(result.output)
+
+    assert payload["feasibility"]["overload_risk"] == "low"
+    assert payload["feasibility"]["feasibility_score"] == 0.82
+    assert not any("impossible" in warning.lower() for warning in payload["warnings"])
+
+
 def test_planning_agent_uses_llm_daily_plan_shape():
     llm = StaticLLM(
         {

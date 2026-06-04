@@ -1,6 +1,7 @@
 from datetime import date
 
 from app.agents.reflection_agent import ReflectionAgent
+from app.agents.planning_agent import PlanningAgent
 from app.db.models import BehaviorMemoryRecord, MemoryEdgeRecord, MemoryNodeRecord, ProgressLogRecord
 from app.db.repository import save_memory_edge
 from app.db.session import SessionLocal, init_db
@@ -49,6 +50,29 @@ def test_reflection_extracts_behavior_memory():
 
     assert "User missed evening study tasks when energy was low." in result.output
     assert "correlates_with" in result.output
+
+
+def test_reflection_extracts_specific_habit_patterns():
+    result = ReflectionAgent(MockProvider()).run(
+        {
+            "progress_feedback": {
+                "completed_tasks": ["morning review"],
+                "missed_tasks": ["long evening study task"],
+                "energy_score": 2,
+                "mood": "tired",
+                "stress_score": 4,
+                "sleep_quality": 2,
+                "notes": "After work I missed a long evening deep work task. I work better in the morning. Sleep less than 6 hours.",
+            },
+            "life_schedule": _schedule().model_dump(mode="json"),
+            "plan": {"today": "study"},
+        }
+    )
+
+    assert "does not study after work" in result.output
+    assert "works better in the morning" in result.output
+    assert "minimum mode only" in result.output
+    assert "Long tasks in the evening tend to fail" in result.output
 
 
 def test_behavior_memory_saved_to_db():
@@ -165,6 +189,39 @@ def test_retrieved_memory_informs_reflection_or_planning():
 
     assert retrieved[0]["text"]
     assert '"previous_memory": true' in result.output
+
+
+def test_personal_memory_changes_planning_rules():
+    result = PlanningAgent(MockProvider()).run(
+        {
+            "goal": {"title": "Study 1 hour every evening"},
+            "life_schedule": _schedule().model_dump(mode="json"),
+            "knowledge": {"citations": [{"source": "habit_formation.md"}]},
+            "memory": {
+                "personal_memory": [
+                    {
+                        "observation": "User often does not study after work; after-work study blocks should be shorter or moved earlier."
+                    },
+                    {
+                        "observation": "User works better in the morning; difficult focus tasks should prefer morning or earliest free windows."
+                    },
+                    {
+                        "observation": "If sleep is less than 6 hours, the plan should use minimum mode only."
+                    },
+                    {
+                        "observation": "Long tasks in the evening tend to fail; split them into 25-35 minute blocks or move them earlier."
+                    },
+                ]
+            },
+        }
+    )
+
+    output = result.output
+    assert "after-work study blocks often fail" in output
+    assert "earliest free window" in output
+    assert "minimum mode only" in output
+    assert "25-35 minute blocks" in output
+    assert "morning_or_earliest_free_window" in output
 
 
 def _progress_log() -> ProgressLog:

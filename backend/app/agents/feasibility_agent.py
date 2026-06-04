@@ -77,15 +77,9 @@ class FeasibilityAgent(BaseAgent):
 
     def _evaluate_feasibility(self, goal_text: str, capacity: dict) -> dict:
         normalized = goal_text.lower()
-        impossible_markers = [
-            "fluent in japanese in 3 days",
-            "senior-level ai product in one night",
-            "5000 words tomorrow",
-            "one night",
-            "3 days",
-        ]
         goal_capacity = int(capacity.get("goal_capacity_minutes", capacity.get("daily_capacity_minutes", 120)))
-        if any(marker in normalized for marker in impossible_markers):
+
+        if _is_unrealistic_scope_with_short_deadline(normalized):
             return {
                 "feasibility_score": 0.12,
                 "overload_risk": "high",
@@ -166,3 +160,40 @@ def _json_safe(value):
     if isinstance(value, list):
         return [_json_safe(item) for item in value]
     return value
+
+
+def _is_unrealistic_scope_with_short_deadline(normalized_goal: str) -> bool:
+    """Detect obviously unrealistic goal/deadline pairs without flagging benign time phrases.
+
+    The previous implementation treated any phrase such as "3 days" as impossible.
+    That is brittle: "I have 3 days free to study" is a useful capacity signal, not
+    an impossible goal. This classifier requires both a short-deadline expression
+    and an ambitious scope marker.
+    """
+    import re
+
+    benign_time_contexts = [
+        r"\bi\s+have\s+[1-3]\s+days?\s+(?:free|off|available)\b",
+        r"\b[1-3]\s+days?\s+(?:free|off|available|per\s+week|a\s+week)\b",
+    ]
+    if any(re.search(pattern, normalized_goal) for pattern in benign_time_contexts):
+        return False
+
+    short_deadline_patterns = [
+        r"\bin\s+[1-3]\s+(?:day|hour)s?\b",
+        r"\bin\s+one\s+night\b",
+        r"\bovernight\b",
+        r"\bby\s+tomorrow(?:\s+morning)?\b",
+    ]
+    ambitious_scope_patterns = [
+        r"\bfluent\b",
+        r"\bsenior[-\s]?level\b",
+        r"\bfrom\s+scratch\s+to\s+(?:conversational|advanced|professional)\b",
+        r"\bbuild\b.*\b(?:ai\s+)?product\b",
+        r"\bmaster\b",
+        r"\bexpert\b",
+        r"\b5000\s+words\b",
+    ]
+    has_short_deadline = any(re.search(pattern, normalized_goal) for pattern in short_deadline_patterns)
+    has_ambitious_scope = any(re.search(pattern, normalized_goal) for pattern in ambitious_scope_patterns)
+    return has_short_deadline and has_ambitious_scope

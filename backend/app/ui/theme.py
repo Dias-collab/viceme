@@ -218,6 +218,57 @@ def apply_theme() -> None:
             margin-top: 0.45rem;
         }
 
+        .vm-today-hero {
+            display: grid;
+            grid-template-columns: minmax(0, 1.45fr) minmax(280px, 0.75fr);
+            gap: 1rem;
+            align-items: stretch;
+            background: rgba(255, 255, 255, 0.84);
+            border-radius: 12px;
+            padding: 1.35rem;
+            box-shadow: 0 18px 54px rgba(21, 32, 43, 0.10);
+            margin-bottom: 1rem;
+        }
+
+        .vm-today-title {
+            font-size: clamp(2rem, 4vw, 3.1rem);
+            line-height: 1;
+            font-weight: 900;
+            margin: 0 0 0.65rem;
+        }
+
+        .vm-next-action-card {
+            background: #15202b;
+            color: #ffffff;
+            border-radius: 8px;
+            padding: 1rem;
+            min-height: 140px;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+        }
+
+        .vm-next-action-card .vm-card-title,
+        .vm-next-action-card .vm-card-value,
+        .vm-next-action-card .vm-card-note {
+            color: #ffffff !important;
+        }
+
+        .vm-today-panel {
+            min-height: 220px;
+        }
+
+        .vm-today-list {
+            margin: 0.45rem 0 0;
+            padding-left: 1.1rem;
+            color: var(--vm-ink);
+        }
+
+        .vm-today-list li {
+            margin: 0.42rem 0;
+            line-height: 1.35;
+        }
+
         .vm-pill-row {
             display: flex;
             flex-wrap: wrap;

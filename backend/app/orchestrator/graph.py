@@ -331,6 +331,14 @@ def run_daily_reflection_flow(
         feedback=feedback,
         reflection_payload=reflection_payload,
     )
+    state.memory["personal_memory"] = [
+        *state.memory.get("personal_memory", []),
+        *[
+            {"observation": item.get("observation"), "category": item.get("category"), "source": item.get("source")}
+            for item in reflection_payload.get("memory_updates", [])
+            if isinstance(item, dict)
+        ],
+    ]
     updated_schedule, proposal_decisions = _process_schedule_change_proposals(
         state,
         schedule,
@@ -542,6 +550,7 @@ def _persist_reflection_memory(
         stress_score=int(feedback.get("stress_score", 3)),
         sleep_quality=int(feedback.get("sleep_quality", 3)),
         notes=feedback.get("notes", feedback.get("note", "")),
+        source=feedback.get("source", "daily_reflection"),
     )
     progress_record = save_progress_log_service(db, progress_log)
     behavior_records = []

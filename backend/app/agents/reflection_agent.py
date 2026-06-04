@@ -119,6 +119,49 @@ class ReflectionAgent(BaseAgent):
                     "source": "daily_reflection",
                 }
             )
+        if missed_tasks and ("after work" in normalized_notes or "после работы" in normalized_notes):
+            updates.append(
+                {
+                    "observation": "User often does not study after work; after-work study blocks should be shorter or moved earlier.",
+                    "category": "pattern",
+                    "confidence": 0.86,
+                    "source": "daily_reflection",
+                }
+            )
+        if ("morning" in normalized_notes or "утром" in normalized_notes) and completed_tasks:
+            updates.append(
+                {
+                    "observation": "User works better in the morning; difficult focus tasks should prefer morning or earliest free windows.",
+                    "category": "preference",
+                    "confidence": 0.78,
+                    "source": "daily_reflection",
+                }
+            )
+        if (
+            "sleep less than 6" in normalized_notes
+            or "less than 6 hours" in normalized_notes
+            or "сон меньше 6" in normalized_notes
+            or sleep_quality <= 2
+        ):
+            updates.append(
+                {
+                    "observation": "If sleep is less than 6 hours, the plan should use minimum mode only.",
+                    "category": "constraint",
+                    "confidence": 0.88,
+                    "source": "daily_reflection",
+                }
+            )
+        if missed_tasks and ("evening" in normalized_notes or "вечер" in normalized_notes) and (
+            "long" in normalized_notes or "deep work" in normalized_notes or "длин" in normalized_notes
+        ):
+            updates.append(
+                {
+                    "observation": "Long tasks in the evening tend to fail; split them into 25-35 minute blocks or move them earlier.",
+                    "category": "risk",
+                    "confidence": 0.84,
+                    "source": "daily_reflection",
+                }
+            )
         if missed_tasks and energy_score <= 2:
             updates.append(
                 {
@@ -173,28 +216,47 @@ class ReflectionAgent(BaseAgent):
 
     def _build_memory_edges(self, memory_updates: list[dict]) -> list[dict]:
         observations = {item["observation"] for item in memory_updates}
+        edges = []
+        if "User often does not study after work; after-work study blocks should be shorter or moved earlier." in observations:
+            edges.append(
+                {
+                    "source": "After-work low energy",
+                    "target": "Missed study block",
+                    "relation_type": "correlates_with",
+                    "confidence": 0.78,
+                }
+            )
+        if "Long tasks in the evening tend to fail; split them into 25-35 minute blocks or move them earlier." in observations:
+            edges.append(
+                {
+                    "source": "Long evening task",
+                    "target": "Missed goal task",
+                    "relation_type": "causes",
+                    "confidence": 0.72,
+                }
+            )
         if "Evening deep work after high-stress workdays has low reliability." in observations:
-            return [
+            edges.append(
                 {
                     "source": "High-stress workday with low energy",
                     "target": "Evening deep work missed",
                     "relation_type": "correlates_with",
                     "confidence": 0.76,
                 }
-            ]
+            )
         if {
             "User missed evening study tasks when energy was low.",
             "Low energy after work can increase missed goal tasks.",
         }.issubset(observations):
-            return [
+            edges.append(
                 {
                     "source": "Low energy after work",
                     "target": "Missed evening study task",
                     "relation_type": "correlates_with",
                     "confidence": 0.72,
                 }
-            ]
-        return []
+            )
+        return edges
 
     def _build_schedule_change_proposals(self, overload_signal: bool, adherence_score: float) -> list[dict]:
         if not overload_signal and adherence_score >= 0.6:

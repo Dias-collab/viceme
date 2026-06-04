@@ -2,6 +2,7 @@ import json
 
 from app.agents.base import AgentResult, BaseAgent
 from app.agents.llm_utils import safe_llm_json_call
+from app.agents.proposal_builder import ProposalBuilder
 
 
 class PlanningAgent(BaseAgent):
@@ -40,11 +41,12 @@ class PlanningAgent(BaseAgent):
         # beyond raw time (e.g. a 30-day language sprint is high-risk even with 2h free/day)
         if feasibility.get("overload_risk") == "high":
             capacity_risk = "high"
+        builder = ProposalBuilder(agent_name=self.name)
         proposals = [
-            *self._build_goal_block_proposals(context=context, capacity_risk=capacity_risk),
-            *self._build_schedule_change_proposals(capacity_risk),
-            *self._build_feasibility_proposals(feasibility),
-            *self._build_context_proposals(weather=weather, calendar=calendar),
+            *builder.goal_block(context=context, capacity_risk=capacity_risk),
+            *builder.capacity_risk(capacity_risk),
+            *builder.feasibility(feasibility),
+            *builder.context(weather=weather, calendar=calendar),
         ]
         minimum_plan = ["Complete one 15-minute focused session"]
         normal_plan = ["Complete two focused sessions and log progress"]
@@ -55,7 +57,7 @@ class PlanningAgent(BaseAgent):
         if str(weather.get("condition", "")).lower() in {"rain", "snow", "storm"}:
             normal_plan.append("Use indoor recovery instead of outdoor rest")
         memory_warning = self._memory_warning(context.get("memory") or context.get("personal_memory"))
-        memory_proposals = self._build_memory_proposals(memory_warning)
+        memory_proposals = builder.memory(memory_warning)
         feedback = context.get("feedback") or {}
         if isinstance(feedback, dict) and (
             int(feedback.get("energy_score", 3)) <= 2
@@ -67,7 +69,7 @@ class PlanningAgent(BaseAgent):
             normal_plan = ["Move difficult work earlier if possible", "Keep evening review light"]
         if memory_warning:
             minimum_plan = [memory_warning, *minimum_plan]
-            normal_plan = ["Recommend shorter sessions or earlier time based on memory.", *normal_plan]
+            normal_plan = [*self._memory_plan_rules(memory_warning), *normal_plan]
             if capacity_risk == "low":
                 capacity_risk = "medium"
         fallback_payload = {
@@ -124,48 +126,6 @@ class PlanningAgent(BaseAgent):
             cache_miss=bool(llm_trace.get("cache_miss")),
         )
 
-    def _build_goal_block_proposals(self, context: dict, capacity_risk: str) -> list[dict]:
-        # 25 min under high risk keeps the block inside a single free window without eating recovery time
-        # 35 min is the lower bound of a focused deep-work micro-session when capacity is adequate
-        if capacity_risk == "high":
-            session_minutes = 25
-        else:
-            session_minutes = 35
-        life_schedule = context.get("life_schedule") or {}
-        if hasattr(life_schedule, "model_dump"):
-            life_schedule = life_schedule.model_dump(mode="json")
-        windows = life_schedule.get("flexible_windows", []) if isinstance(life_schedule, dict) else []
-        start_time = "20:00"
-        end_time = "20:35" if session_minutes == 35 else "20:25"
-        if windows:
-            first = windows[0]
-            start_time = str(first.get("start_time", start_time))
-            end_time = _add_minutes(start_time, session_minutes)
-        goal = context.get("goal") or {}
-        title = "Goal focus block"
-        if isinstance(goal, dict) and "capstone" in str(goal.get("title", "")).lower():
-            title = "Capstone focus block"
-        return [
-            {
-                "agent_name": self.name,
-                "change_type": "add_block",
-                "target_block_id": None,
-                "proposed_change": {
-                    "title": title,
-                    "category": "goal",
-                    "start_time": start_time,
-                    "end_time": end_time,
-                    "is_fixed": False,
-                    "notes": "One short focus block placed in a free window, not during work or sleep.",
-                },
-                "reason": "The goal needs a small scheduled action that fits current free capacity.",
-                "confidence": 0.82,
-                "risk_level": "low",
-                "requires_user_confirmation": False,
-                "status": "proposed",
-            }
-        ]
-
     def _memory_warning(self, memory) -> str:
         if not memory:
             return ""
@@ -180,16 +140,42 @@ class PlanningAgent(BaseAgent):
             for item in items
             if item
         ).lower()
-        # These markers signal a behavioral pattern: the user schedules evening study but skips it.
-        # The compound conditions avoid false positives — a single keyword is not enough evidence.
-        markers = ["evening", "after work", "low energy", "missed", "study"]
-        if ("evening" in text and "deep work" in text) or ("evening" in text and "miss" in text and "study" in text) or (
-            "after work" in text and "low energy" in text and ("study" in text or "task" in text)
+        # Compound behavioral pattern check FIRST — highest signal, must not be gated by single-keyword warnings.
+        # These markers signal the user repeatedly schedules evening study but skips it.
+        if (
+            ("evening" in text and "deep work" in text)
+            or ("evening" in text and "miss" in text and "study" in text)
+            or ("evening" in text and "study" in text and "miss risk" in text)
+            or ("after work" in text and "low energy" in text and ("study" in text or "task" in text))
+            or ("after work" in text and "energy is low" in text and ("study" in text or "task" in text))
         ):
             return (
                 "Based on previous reflections, evening study blocks have a high miss risk. "
                 "Recommend shorter sessions or earlier time."
             )
+
+        # Secondary single-keyword signals — collected and returned together.
+        warnings = []
+        if "does not study after work" in text or ("after work" in text and ("does not study" in text or "miss" in text)):
+            warnings.append(
+                "Personal memory: after-work study blocks often fail. Prefer morning or earlier free windows."
+            )
+        if "works better in the morning" in text or ("morning" in text and "better" in text):
+            warnings.append(
+                "Personal memory: user works better in the morning. Put the hardest task in the earliest realistic window."
+            )
+        if "sleep is less than 6" in text or ("minimum mode" in text and ("sleep" in text or "poor sleep" in text)):
+            warnings.append(
+                "Personal memory: if sleep is under 6 hours or sleep quality is poor, use minimum mode only."
+            )
+        if "long tasks in the evening" in text or ("long" in text and "evening" in text and "fail" in text):
+            warnings.append(
+                "Personal memory: long evening tasks tend to fail. Split work into 25-35 minute blocks or move it earlier."
+            )
+        if warnings:
+            return " ".join(warnings)
+
+        markers = ["evening", "after work", "low energy", "missed", "study"]
         if any(marker in text for marker in markers) and "miss" in text:
             return (
                 "Based on personal memory, this goal has an elevated evening miss risk. "
@@ -197,151 +183,20 @@ class PlanningAgent(BaseAgent):
             )
         return ""
 
-    def _build_memory_proposals(self, memory_warning: str) -> list[dict]:
-        if not memory_warning:
-            return []
-        return [
-            {
-                "agent_name": self.name,
-                "change_type": "shorter_sessions",
-                "target_block_id": None,
-                "proposed_change": {"session_minutes": 25, "avoid_time": "late_evening"},
-                "reason": memory_warning,
-                "confidence": 0.84,
-                "risk_level": "low",
-                "requires_user_confirmation": False,
-                "status": "proposed",
-            },
-            {
-                "agent_name": self.name,
-                "change_type": "update_block",
-                "target_block_id": "evening_goal_block",
-                "proposed_change": {"preferred_time": "earlier_available_window"},
-                "reason": "Personal memory shows evening study blocks are unreliable.",
-                "confidence": 0.74,
-                "risk_level": "medium",
-                "requires_user_confirmation": True,
-                "status": "proposed",
-            },
-        ]
-
-    def _build_schedule_change_proposals(self, capacity_risk: str) -> list[dict]:
-        if capacity_risk == "low":
-            return []
-        return [
-            {
-                "agent_name": self.name,
-                "change_type": "shorter_sessions",
-                "target_block_id": None,
-                "proposed_change": {"session_minutes": 15 if capacity_risk == "high" else 25},
-                "reason": "Goal workload may not fit current daily capacity.",
-                "confidence": 0.78,
-                "risk_level": "low",
-                "requires_user_confirmation": False,
-                "status": "proposed",
-            },
-            {
-                "agent_name": self.name,
-                "change_type": "extend_deadline",
-                "target_block_id": None,
-                "proposed_change": {"deadline_buffer_days": 7},
-                "reason": "Adding deadline buffer reduces overload risk.",
-                "confidence": 0.65,
-                "risk_level": "medium",
-                "requires_user_confirmation": True,
-                "status": "proposed",
-            },
-            {
-                "agent_name": self.name,
-                "change_type": "lower_intensity",
-                "target_block_id": None,
-                "proposed_change": {"intensity": "light"},
-                "reason": "Lower intensity keeps the plan realistic under capacity constraints.",
-                "confidence": 0.7,
-                "risk_level": "medium",
-                "requires_user_confirmation": True,
-                "status": "proposed",
-            },
-        ]
-
-    def _build_feasibility_proposals(self, feasibility: dict) -> list[dict]:
-        if feasibility.get("overload_risk") != "high":
-            return []
-        return [
-            {
-                "agent_name": self.name,
-                "change_type": "extend_deadline",
-                "target_block_id": None,
-                "proposed_change": {"deadline_buffer_days": 30},
-                "reason": "Impossible or overloaded goal should be extended.",
-                "confidence": 0.86,
-                "risk_level": "medium",
-                "requires_user_confirmation": True,
-                "status": "proposed",
-            },
-            {
-                "agent_name": self.name,
-                "change_type": "lower_intensity",
-                "target_block_id": None,
-                "proposed_change": {"intensity": "minimum"},
-                "reason": "Reduce scope to avoid an aggressive unsafe plan.",
-                "confidence": 0.82,
-                "risk_level": "medium",
-                "requires_user_confirmation": True,
-                "status": "proposed",
-            },
-        ]
-
-    def _build_context_proposals(self, weather: dict, calendar: dict) -> list[dict]:
-        proposals = []
-        if str(weather.get("condition", "")).lower() in {"rain", "snow", "storm"}:
-            proposals.append(
-                {
-                    "agent_name": self.name,
-                    "change_type": "replace_activity",
-                    "target_block_id": "Outdoor rest",
-                    "proposed_change": {"replacement": "Indoor rest"},
-                    "reason": "Bad weather makes indoor recovery safer.",
-                    "confidence": 0.72,
-                    "risk_level": "medium",
-                    "requires_user_confirmation": True,
-                    "status": "proposed",
-                }
-            )
-            proposals.append(
-                {
-                    "agent_name": self.name,
-                    "change_type": "add_block",
-                    "target_block_id": None,
-                    "proposed_change": {
-                        "title": "Commute buffer",
-                        "category": "commute",
-                        "start_time": "08:00",
-                        "end_time": "08:20",
-                        "is_fixed": True,
-                    },
-                    "reason": "Bad weather can make commute slower.",
-                    "confidence": 0.68,
-                    "risk_level": "low",
-                    "requires_user_confirmation": False,
-                    "status": "proposed",
-                }
-            )
-        if calendar.get("busy_slots"):
-            proposals.append(
-                {
-                    "agent_name": self.name,
-                    "change_type": "shorter_sessions",
-                    "target_block_id": None,
-                    "proposed_change": {"avoid_busy_slots": calendar["busy_slots"]},
-                    "reason": "Do not place goal blocks in busy calendar slots.",
-                    "confidence": 0.83,
-                    "risk_level": "low",
-                    "requires_user_confirmation": False,
-                    "status": "proposed",
-                }
-            )
-        return proposals
+    def _memory_plan_rules(self, memory_warning: str) -> list[str]:
+        text = memory_warning.lower()
+        rules = []
+        if "after-work" in text or "after work" in text:
+            rules.append("Avoid heavy after-work study; use a short 25-minute block or move it earlier.")
+        if "morning" in text:
+            rules.append("Place the hardest focus task in the morning or earliest free window.")
+        if "sleep" in text and "minimum" in text:
+            rules.append("If sleep is below 6 hours or sleep quality is poor, run minimum mode only.")
+        if "long evening" in text or "25-35" in text:
+            rules.append("Split long evening tasks into 25-35 minute blocks.")
+        if not rules:
+            rules.append("Recommend shorter sessions or earlier time based on memory.")
+        return rules
 
     def _build_planning_prompt(self, context: dict, fallback: dict) -> str:
         external_ctx = context.get("context") or {}
@@ -463,10 +318,3 @@ def _json_safe(value):
     return value
 
 
-def _add_minutes(start_time: str, minutes: int) -> str:
-    try:
-        hour, minute = [int(part) for part in start_time.split(":")[:2]]
-    except (ValueError, TypeError):
-        return "20:35" if minutes == 35 else "20:25"
-    total = (hour * 60 + minute + minutes) % (24 * 60)
-    return f"{total // 60:02d}:{total % 60:02d}"

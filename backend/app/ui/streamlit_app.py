@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date
 from html import escape
 import json
 import os
+import re
 from typing import Any
 
 import requests
@@ -204,6 +206,250 @@ def metric_items(state: DashboardState) -> list[tuple[str, str, str]]:
         (tr("Free windows", "Свободные окна"), windows, tr("source: schedule" if state.schedule else "source: no data", "источник: расписание" if state.schedule else "источник: нет данных")),
         (tr("Memory signals", "Сигналы памяти"), memory, tr("source: memory" if state.memories else "source: no data", "источник: память" if state.memories else "источник: нет данных")),
     ]
+
+
+def _record_payload(record: Any | None) -> dict[str, Any]:
+    payload = getattr(record, "payload", None)
+    return payload if isinstance(payload, dict) else {}
+
+
+def _backend_result(state: DashboardState) -> dict[str, Any]:
+    session_result = st.session_state.get("backend_plan_result")
+    if isinstance(session_result, dict):
+        return session_result
+    payload = _record_payload(state.plan)
+    result = payload.get("backend_result")
+    return result if isinstance(result, dict) else {}
+
+
+def _planning_payload(state: DashboardState) -> dict[str, Any]:
+    planning = _backend_result(state).get("planning", {})
+    return planning if isinstance(planning, dict) else {}
+
+
+def _daily_plan(state: DashboardState) -> dict[str, list[str]]:
+    daily = _planning_payload(state).get("daily_plan", {})
+    if not isinstance(daily, dict):
+        return {"minimum": [], "normal": [], "overachievement": []}
+    return {
+        "minimum": [str(item) for item in daily.get("minimum", []) if item],
+        "normal": [str(item) for item in daily.get("normal", []) if item],
+        "overachievement": [str(item) for item in daily.get("overachievement", []) if item],
+    }
+
+
+def _main_tasks(state: DashboardState) -> list[str]:
+    daily = _daily_plan(state)
+    tasks = [*daily["minimum"], *daily["normal"]]
+    seen: set[str] = set()
+    unique: list[str] = []
+    for task in tasks:
+        clean = task.strip()
+        if clean and clean not in seen:
+            seen.add(clean)
+            unique.append(clean)
+    return unique[:3]
+
+
+def _free_windows(state: DashboardState) -> list[dict[str, Any]]:
+    if not state.schedule:
+        return []
+    blocks_json = getattr(state.schedule, "blocks_json", {}) or {}
+    windows = blocks_json.get("flexible_windows", [])
+    return windows if isinstance(windows, list) else []
+
+
+def _schedule_blocks(state: DashboardState) -> list[dict[str, Any]]:
+    if not state.schedule:
+        return []
+    blocks_json = getattr(state.schedule, "blocks_json", {}) or {}
+    blocks = blocks_json.get("weekday_blocks", [])
+    return blocks if isinstance(blocks, list) else []
+
+
+def _time_range(item: dict[str, Any]) -> str:
+    start = item.get("start_time") or item.get("start") or "?"
+    end = item.get("end_time") or item.get("end") or "?"
+    return f"{start}-{end}"
+
+
+def _completed_today(state: DashboardState) -> list[str]:
+    items = getattr(state.progress, "completed_tasks", None) if state.progress else []
+    return [str(item) for item in (items or []) if item][:5]
+
+
+def _move_today(state: DashboardState) -> list[str]:
+    items = getattr(state.progress, "missed_tasks", None) if state.progress else []
+    missed = [str(item) for item in (items or []) if item]
+    if missed:
+        return missed[:5]
+    result = _backend_result(state)
+    proposals = result.get("schedule_change_proposals") or []
+    move: list[str] = []
+    if isinstance(proposals, list):
+        for proposal in proposals[:3]:
+            if isinstance(proposal, dict):
+                title = proposal.get("reason") or proposal.get("change_type") or "Schedule proposal"
+                move.append(str(title))
+    warnings = result.get("warnings") or result.get("schedule_warnings") or []
+    if not move and isinstance(warnings, list):
+        move = [str(item) for item in warnings[:3]]
+    return move
+
+
+def _today_next_action(state: DashboardState) -> str:
+    if not state.profile or not state.schedule or not state.plan:
+        return next_action(state)[0]
+    missed = _move_today(state)
+    if missed and state.progress:
+        return tr("Reschedule one missed task into the safest free window.", "Перенести одну пропущенную задачу в самое безопасное свободное окно.")
+    tasks = _main_tasks(state)
+    if tasks:
+        return tasks[0]
+    windows = _free_windows(state)
+    if windows:
+        return tr("Use the first free window for one 25-minute focus block.", "Использовать первое свободное окно для одного 25-минутного фокус-блока.")
+    return tr("Create or refresh the goal plan.", "Создать или обновить план цели.")
+
+
+def _energy_line(state: DashboardState) -> tuple[str, str]:
+    if not state.progress:
+        return tr("No check-in yet", "Чек-ина ещё нет"), tr("Add today's energy to adapt the plan.", "Добавьте энергию дня, чтобы адаптировать план.")
+    value = getattr(state.progress, "energy_score", None)
+    mood = getattr(state.progress, "mood", "") or ""
+    stress = getattr(state.progress, "stress_score", None)
+    return f"{value}/5", f"{mood} | stress {stress}/5"
+
+
+def _morning_signal(state: DashboardState) -> dict[str, Any]:
+    session_value = st.session_state.get("morning_checkin")
+    if isinstance(session_value, dict):
+        return session_value
+    if not state.progress or getattr(state.progress, "source", "") != "morning_checkin":
+        return {}
+    notes = str(getattr(state.progress, "notes", "") or "")
+    minutes_match = re.search(r"Real available minutes:\s*(\d+)", notes)
+    focus_match = re.search(r"Main focus:\s*(.+?)(?:\.|$)", notes)
+    return {
+        "energy_score": getattr(state.progress, "energy_score", None),
+        "realistic_minutes": int(minutes_match.group(1)) if minutes_match else None,
+        "main_focus": focus_match.group(1).strip() if focus_match else "",
+    }
+
+
+def _realistic_time_label(state: DashboardState) -> str:
+    signal = _morning_signal(state)
+    minutes = signal.get("realistic_minutes")
+    if minutes is None:
+        return tr("No morning check-in", "Нет утреннего чек-ина")
+    return f"{minutes} min"
+
+
+def _list_panel(title: str, items: list[str], empty: str) -> str:
+    if items:
+        body = "".join(f"<li>{esc(item)}</li>" for item in items)
+        content = f"<ul class=\"vm-today-list\">{body}</ul>"
+    else:
+        content = f"<div class=\"vm-card-note\">{esc(empty)}</div>"
+    return f"""
+    <div class="vm-soft-panel vm-today-panel">
+        <div class="vm-card-title">{esc(title)}</div>
+        {content}
+    </div>
+    """
+
+
+def render_today_dashboard(state: DashboardState) -> None:
+    today = date.today().strftime("%d.%m.%Y")
+    plan_title = getattr(state.plan, "title", tr("No active goal", "Нет активной цели")) if state.plan else tr("No active goal", "Нет активной цели")
+    energy_value, energy_note = _energy_line(state)
+    morning_signal = _morning_signal(state)
+    tasks = _main_tasks(state)
+    if not tasks and morning_signal.get("main_focus"):
+        tasks = [str(morning_signal["main_focus"])]
+    windows = _free_windows(state)
+    done = _completed_today(state)
+    move = _move_today(state)
+    next_text = str(morning_signal.get("main_focus") or _today_next_action(state))
+    schedule_blocks = _schedule_blocks(state)
+    free_label = f"{len(windows)}"
+    if state.schedule:
+        metrics_json = getattr(state.schedule, "metrics_json", {}) or {}
+        free_minutes = metrics_json.get("total_free_minutes")
+        if free_minutes is not None:
+            free_label = f"{len(windows)} / {round(int(free_minutes) / 60, 1)}h"
+
+    window_rows = [
+        f"{_time_range(item)} · {item.get('title') or item.get('category') or 'free'}"
+        for item in windows[:4]
+        if isinstance(item, dict)
+    ]
+    schedule_rows = [
+        f"{_time_range(item)} · {item.get('title') or item.get('category') or 'block'}"
+        for item in schedule_blocks[:6]
+        if isinstance(item, dict)
+    ]
+
+    render_panel(
+        f"""
+        <section class="vm-today-hero">
+            <div>
+                <div class="vm-home-eyebrow">{esc(tr("Today", "Сегодня"))} · {esc(today)}</div>
+                <h1 class="vm-today-title">{esc(tr("Your day, one decision at a time.", "Ваш день: одно решение за раз."))}</h1>
+                <div class="vm-home-subtitle">{esc(plan_title)}</div>
+            </div>
+            <div class="vm-next-action-card">
+                <div class="vm-card-title">{esc(tr("Next action", "Следующее действие"))}</div>
+                <div class="vm-card-value" style="font-size:1.2rem;">{esc(next_text)}</div>
+                <div class="vm-card-note">{esc(tr("Chosen from plan, progress, and free windows.", "Выбрано из плана, прогресса и свободных окон."))}</div>
+            </div>
+        </section>
+        """
+    )
+
+    cols = st.columns(5)
+    cards = [
+        (tr("Energy", "Энергия"), energy_value, energy_note),
+        (tr("Real time", "Реальное время"), _realistic_time_label(state), tr("from morning check-in", "из утреннего чек-ина")),
+        (tr("Main tasks", "Главные задачи"), str(len(tasks)), tr("limit: 1-3", "лимит: 1-3")),
+        (tr("Free windows", "Свободные окна"), free_label, tr("from life schedule", "из расписания")),
+        (tr("Done", "Сделано"), str(len(done)), tr("from latest check-in", "из последнего чек-ина")),
+    ]
+    for col, (title, value, note) in zip(cols, cards, strict=True):
+        with col:
+            render_panel(
+                f"""
+                <div class="vm-insight-card">
+                    <div class="vm-card-title">{esc(title)}</div>
+                    <div class="vm-insight-number" style="font-size:1.75rem;">{esc(value)}</div>
+                    <div class="vm-card-note">{esc(note)}</div>
+                </div>
+                """
+            )
+
+    left, mid, right = st.columns([1.1, 1, 1])
+    with left:
+        render_panel(_list_panel(tr("1-3 main tasks", "1-3 главные задачи"), tasks, tr("Create a goal plan to see concrete tasks.", "Создайте план цели, чтобы увидеть конкретные задачи.")))
+    with mid:
+        render_panel(_list_panel(tr("Free windows", "Свободные окна"), window_rows, tr("Create a life schedule to reveal free windows.", "Создайте расписание, чтобы увидеть свободные окна.")))
+    with right:
+        render_panel(_list_panel(tr("Move or reduce", "Перенести или уменьшить"), move, tr("Nothing to move yet.", "Пока нечего переносить.")))
+
+    low_left, low_right = st.columns([1, 1])
+    with low_left:
+        render_panel(_list_panel(tr("Already done", "Уже сделано"), done, tr("No completed tasks recorded today.", "Сегодня ещё нет отмеченных выполненных задач.")))
+    with low_right:
+        render_panel(_list_panel(tr("Today's plan blocks", "Блоки плана на сегодня"), schedule_rows, tr("Schedule blocks are not available yet.", "Блоки расписания пока недоступны.")))
+
+    action_cols = st.columns(4)
+    with action_cols[0]:
+        st.page_link(next_action(state)[1], label=next_action(state)[0], use_container_width=True)
+    with action_cols[1]:
+        st.page_link("pages/3_goal_planning.py", label=tr("Refresh plan", "Обновить план"), use_container_width=True)
+    with action_cols[2]:
+        st.page_link("pages/9_daily_check_in.py", label=tr("Check in", "Чек-ин"), use_container_width=True)
+    with action_cols[3]:
+        st.page_link("pages/5_agent_traces.py", label=tr("Why this?", "Почему так?"), use_container_width=True)
 
 
 def render_panel(html: str) -> None:
@@ -535,51 +781,23 @@ apply_theme()
 require_auth()
 
 state = load_dashboard_state()
-primary_label, primary_page = next_action(state)
 
-render_panel(
-    f"""
-    <section class="vm-hero">
-        <div class="vm-home-eyebrow">{esc(tr("Home", "Главная"))}</div>
-        <h1 class="vm-home-title">{esc(tr("ViceMe is an adaptive AI life planner.", "ViceMe — адаптивный AI-планировщик жизни."))}</h1>
-        <div class="vm-home-subtitle">
-            {esc(tr(
-                "Set a goal → ViceMe generates a concrete plan: today's action + time blocks, a 7-day schedule, and monthly milestones — all fitted to your real free time, energy, and context.",
-                "Задайте цель → ViceMe генерирует конкретный план: действие на сегодня + блоки времени, расписание на 7 дней и вехи месяца — всё подстроено под ваше реальное свободное время, энергию и контекст."
-            ))}
-        </div>
-    </section>
-    """
-)
+render_today_dashboard(state)
 
-cta_cols = st.columns(3)
-with cta_cols[0]:
-    st.page_link(primary_page, label=primary_label, use_container_width=True)
-with cta_cols[1]:
-    if state.plan:
-        st.page_link("pages/12_summary.py", label=tr("View full session summary", "Итоговый отчёт сессии"), use_container_width=True)
-    else:
-        st.page_link("pages/5_agent_traces.py", label=tr("View traces", "Посмотреть трассировки"), use_container_width=True)
-with cta_cols[2]:
-    st.page_link("pages/6_memory_life_tree.py", label=tr("Open memory", "Открыть память"), use_container_width=True)
-
-render_metrics(state)
 st.write("")
-render_transparency_notice()
-st.write("")
-render_context_sources(state)
-st.write("")
-
-if state.profile and state.schedule and state.plan and state.progress:
-    render_ready_state(state)
-else:
+if not (state.profile and state.schedule and state.plan):
     render_onboarding(state)
 
 st.write("")
-left, right = st.columns([1, 1])
-with left:
-    render_ai_engine(state)
-with right:
-    render_latest_trace(state)
-    st.write("")
-    render_system_readiness(state)
+with st.expander(tr("System, AI, and evidence", "System, AI, and evidence"), expanded=False):
+    left, right = st.columns([1, 1])
+    with left:
+        render_ai_engine(state)
+        st.write("")
+        render_context_sources(state)
+    with right:
+        render_latest_trace(state)
+        st.write("")
+        render_system_readiness(state)
+        st.write("")
+        render_transparency_notice()

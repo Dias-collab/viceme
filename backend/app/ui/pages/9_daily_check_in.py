@@ -5,11 +5,12 @@ from typing import Any
 
 import streamlit as st
 
-from app.db.repository import load_behavior_memories, load_latest_life_schedule, load_latest_plan, save_consent
+from app.db.repository import load_behavior_memories, load_latest_life_schedule, load_latest_plan, save_consent, save_progress_log
 from app.db.session import SessionLocal
 from app.orchestrator.graph import run_daily_reflection_flow
 from app.schemas.life_schedule import LifeSchedule
 from app.schemas.consent import Consent
+from app.schemas.memory import ProgressLog
 from app.ui.auth import require_auth
 from app.ui.theme import app_language, apply_theme, metric_card, page_header
 
@@ -235,6 +236,48 @@ if latest_plan is not None:
     stored_goal = _goal_title_from_payload(payload, latest_plan.title)
 current_goal = st.session_state.get("current_goal") or stored_goal
 
+st.markdown("### Morning check-in")
+with st.form("morning_check_in_form"):
+    morning_cols = st.columns([0.75, 0.85, 1.4])
+    with morning_cols[0]:
+        morning_energy = st.slider("Energy now", min_value=1, max_value=5, value=3, key="morning_energy")
+    with morning_cols[1]:
+        realistic_minutes = st.number_input("Real available minutes", min_value=0, max_value=480, value=60, step=15)
+    with morning_cols[2]:
+        main_focus = st.text_input("Main focus of the day", value=str(current_goal or "One focused progress block"))
+    morning_submitted = st.form_submit_button("Save morning check-in", use_container_width=True)
+
+if morning_submitted:
+    morning_notes = (
+        f"Morning check-in. Real available minutes: {int(realistic_minutes)}. "
+        f"Main focus: {main_focus or 'not set'}."
+    )
+    log = ProgressLog(
+        user_id=active_user_id,
+        date=date.today(),
+        completed_tasks=[],
+        missed_tasks=[],
+        energy_score=int(morning_energy),
+        mood="morning",
+        stress_score=3,
+        sleep_quality=3,
+        notes=morning_notes,
+        source="morning_checkin",
+    )
+    db = SessionLocal()
+    try:
+        record = save_progress_log(db, log)
+    finally:
+        db.close()
+    st.session_state["morning_checkin"] = {
+        "energy_score": int(morning_energy),
+        "realistic_minutes": int(realistic_minutes),
+        "main_focus": main_focus,
+        "progress_log_id": record.id,
+    }
+    st.success(f"Morning check-in saved #{record.id}.")
+
+st.markdown("### Evening check-in")
 with st.form("daily_check_in_form"):
     st.markdown(f"### {_t('Today\'s reality', 'Реальность сегодня')}")
     today_plan = st.text_area(
@@ -276,6 +319,18 @@ with st.form("daily_check_in_form"):
         placeholder=_t("What made today easier or harder?", "Что сделало сегодня легче или тяжелее?"),
         height=110,
     )
+    why_raw = st.text_area(
+        "Why did it happen?",
+        value="After work I had low energy and underestimated the task size.",
+        placeholder="What blocked the plan or helped it work?",
+        height=90,
+    )
+    move_tomorrow_raw = st.text_area(
+        "What should move tomorrow?",
+        value="Update goals page\nWrite README notes",
+        placeholder="One item per line.",
+        height=90,
+    )
     consent_memory = st.checkbox(
         _t("Use daily check-ins to improve future plans", "Использовать чек-ины для улучшения будущих планов"),
         value=True,
@@ -288,6 +343,16 @@ if submitted:
         st.info("Demo mode: this check-in will run locally under streamlit-demo-user.")
     completed_tasks = _split_tasks(completed_raw)
     missed_tasks = _split_tasks(missed_raw)
+    move_tomorrow = _split_tasks(move_tomorrow_raw)
+    combined_notes = "\n".join(
+        item
+        for item in [
+            notes.strip(),
+            f"Why: {why_raw.strip()}" if why_raw.strip() else "",
+            f"Move tomorrow: {', '.join(move_tomorrow)}" if move_tomorrow else "",
+        ]
+        if item
+    )
     feedback = {
         "date": date.today().isoformat(),
         "completed_tasks": completed_tasks,
@@ -296,13 +361,15 @@ if submitted:
         "mood": mood,
         "stress_score": stress,
         "sleep_quality": sleep_quality,
-        "notes": notes,
+        "notes": combined_notes,
     }
     goal = {"title": today_plan or current_goal or "Daily check-in", "source": "daily_check_in"}
     plan = {
         "today_plan": today_plan,
         "completed_tasks": completed_tasks,
         "missed_tasks": missed_tasks,
+        "why": why_raw,
+        "move_tomorrow": move_tomorrow,
     }
 
     db = SessionLocal()

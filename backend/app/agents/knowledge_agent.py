@@ -1,6 +1,5 @@
 import json
 import re
-from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -18,14 +17,7 @@ class KnowledgeAgent(BaseAgent):
 
     def __init__(self, llm, retriever: Retriever | None = None):
         super().__init__(llm)
-        if retriever:
-            self.retriever = retriever
-            return
-        store = _default_store()
-        if store.count() == 0:
-            _default_store.cache_clear()
-            store = _default_store()
-        self.retriever = Retriever(store)
+        self.retriever = retriever if retriever else Retriever(_get_default_store())
 
     def run(self, context: dict) -> AgentResult:
         goal = context.get("goal", {})
@@ -212,29 +204,50 @@ class KnowledgeAgent(BaseAgent):
         return []
 
 
-@lru_cache
-def _default_store() -> ChromaStore:
-    store = ChromaStore()
-    knowledge_dir = Path(__file__).resolve().parents[3] / "data" / "knowledge"
-    if knowledge_dir.exists():
-        ingest_markdown_folder(knowledge_dir, store)
+class _StoreHolder:
+    """Module-level singleton holder — avoids lru_cache+cache_clear anti-pattern
+    while keeping explicit reset support for tests via dependency injection."""
+
+    _store: ChromaStore | None = None
+
+    @classmethod
+    def get(cls) -> ChromaStore:
+        if cls._store is None:
+            cls._store = cls._build()
+        return cls._store
+
+    @classmethod
+    def reset(cls) -> None:
+        """Reset the singleton (for testing only)."""
+        cls._store = None
+
+    @staticmethod
+    def _build() -> ChromaStore:
+        store = ChromaStore()
+        knowledge_dir = Path(__file__).resolve().parents[3] / "data" / "knowledge"
+        if knowledge_dir.exists():
+            ingest_markdown_folder(knowledge_dir, store)
+        else:
+            store.add_document(
+                "smart-goals",
+                "SMART goals are specific measurable achievable relevant and time-bound.",
+                {"source": "smart_goals.md"},
+            )
+            store.add_document(
+                "sleep-recovery",
+                "Sleep recovery supports memory emotional regulation and sustainable planning.",
+                {"source": "sleep_recovery.md"},
+            )
+            store.add_document(
+                "time-blocking",
+                "Time blocking protects focused work and makes goal planning realistic.",
+                {"source": "time_blocking.md"},
+            )
         return store
-    store.add_document(
-        "smart-goals",
-        "SMART goals are specific measurable achievable relevant and time-bound.",
-        {"source": "smart_goals.md"},
-    )
-    store.add_document(
-        "sleep-recovery",
-        "Sleep recovery supports memory emotional regulation and sustainable planning.",
-        {"source": "sleep_recovery.md"},
-    )
-    store.add_document(
-        "time-blocking",
-        "Time blocking protects focused work and makes goal planning realistic.",
-        {"source": "time_blocking.md"},
-    )
-    return store
+
+
+def _get_default_store() -> ChromaStore:
+    return _StoreHolder.get()
 
 
 def _string_list(value) -> list[str]:

@@ -10,7 +10,8 @@ from app.automation.scheduler import (
 )
 from app.config import Settings
 from app.db.models import BehaviorMemoryRecord, ProgressLogRecord, TraceRecord
-from app.db.repository import save_life_schedule, save_profile
+from app.db.repository import save_life_schedule, save_plan_payload, save_progress_log, save_profile
+from app.schemas.memory import ProgressLog
 from app.db.session import SessionLocal, init_db
 from app.schemas.life_schedule import LifeSchedule, ScheduleBlock
 from app.schemas.profile import UserProfile
@@ -32,6 +33,8 @@ def test_missed_checkin_creates_progress_log_without_completed_tasks():
         assert log.payload["source"] == "missed_checkin"
         assert result["schedule_change_proposal"]["change_type"] == "lower_intensity"
         assert result["schedule_change_proposal"]["risk_level"] == "low"
+        proposal_types = {proposal["change_type"] for proposal in result["schedule_change_proposals"]}
+        assert {"lower_intensity", "add_block", "update_block"} <= proposal_types
     finally:
         db.close()
 
@@ -52,9 +55,58 @@ def test_missed_checkin_updates_memory_and_logs_decision():
         )
         assert memory is not None
         assert memory.source == "missed_checkin"
+        assert result["behavior_memory_ids"]
         assert trace is not None
         assert trace.agent_name == "autonomous_scheduler"
         assert "reduced tomorrow workload" in trace.output_summary
+    finally:
+        db.close()
+
+
+def test_missed_checkin_after_morning_log_adapts_instead_of_silence():
+    init_db()
+    db = SessionLocal()
+    try:
+        user_id = f"auto-morning-user-{uuid4()}"
+        save_progress_log(
+            db,
+            ProgressLog(
+                user_id=user_id,
+                date=date.today(),
+                completed_tasks=[],
+                missed_tasks=[],
+                energy_score=3,
+                mood="morning",
+                stress_score=3,
+                sleep_quality=3,
+                notes="Morning check-in. Real available minutes: 45. Main focus: capstone.",
+                source="morning_checkin",
+            ),
+        )
+        save_plan_payload(
+            db,
+            user_id=user_id,
+            title="Capstone plan",
+            payload={
+                "backend_result": {
+                    "planning": {
+                        "daily_plan": {
+                            "minimum": ["Finish README section"],
+                            "normal": ["Record demo"],
+                        }
+                    }
+                }
+            },
+        )
+
+        result = missed_checkin_job(user_id, db=db)
+
+        assert result["created_progress_log"] is True
+        assert result["task_to_move"] == "Finish README section"
+        proposals = result["schedule_change_proposals"]
+        assert any(item["change_type"] == "add_block" and item["proposed_change"]["category"] == "rest" for item in proposals)
+        assert any(item["change_type"] == "lower_intensity" for item in proposals)
+        assert any(item["change_type"] == "update_block" and "Finish README section" in item["proposed_change"]["title"] for item in proposals)
     finally:
         db.close()
 

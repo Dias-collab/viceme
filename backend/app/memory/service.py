@@ -19,6 +19,62 @@ def save_progress_log(db: Session, progress_log: ProgressLog):
 
 def extract_behavior_memories(progress_log: ProgressLog) -> list[BehaviorMemory]:
     memories: list[BehaviorMemory] = []
+    text = " ".join(
+        [
+            progress_log.notes,
+            " ".join(progress_log.completed_tasks),
+            " ".join(progress_log.missed_tasks),
+            progress_log.mood,
+        ]
+    ).lower()
+    missed_text = " ".join(progress_log.missed_tasks).lower()
+
+    if progress_log.missed_tasks and ("after work" in text or "после работы" in text):
+        memories.append(
+            BehaviorMemory(
+                user_id=progress_log.user_id,
+                observation="User often does not study after work; after-work study blocks should be shorter or moved earlier.",
+                category="pattern",
+                confidence=0.86,
+                source="progress_log",
+            )
+        )
+    if ("morning" in text or "утром" in text) and (progress_log.completed_tasks or "focus" in text):
+        memories.append(
+            BehaviorMemory(
+                user_id=progress_log.user_id,
+                observation="User works better in the morning; difficult focus tasks should prefer morning or earliest free windows.",
+                category="preference",
+                confidence=0.78,
+                source="progress_log",
+            )
+        )
+    if "sleep less than 6" in text or "сон меньше 6" in text or "less than 6 hours" in text:
+        memories.append(
+            BehaviorMemory(
+                user_id=progress_log.user_id,
+                observation="If sleep is less than 6 hours, the plan should use minimum mode only.",
+                category="constraint",
+                confidence=0.9,
+                source="progress_log",
+            )
+        )
+    if progress_log.missed_tasks and (
+        "long" in text
+        or "deep work" in text
+        or "длин" in text
+        or "сложн" in text
+        or any(len(task.split()) >= 5 for task in progress_log.missed_tasks)
+    ) and ("evening" in text or "вечер" in text or "after work" in text):
+        memories.append(
+            BehaviorMemory(
+                user_id=progress_log.user_id,
+                observation="Long tasks in the evening tend to fail; split them into 25-35 minute blocks or move them earlier.",
+                category="risk",
+                confidence=0.84,
+                source="progress_log",
+            )
+        )
     if progress_log.energy_score <= 2 and progress_log.missed_tasks:
         memories.append(
             BehaviorMemory(
@@ -33,7 +89,7 @@ def extract_behavior_memories(progress_log: ProgressLog) -> list[BehaviorMemory]
         memories.append(
             BehaviorMemory(
                 user_id=progress_log.user_id,
-                observation="Low sleep quality appears to reduce next-day planning capacity.",
+                observation="Low sleep quality appears to reduce next-day planning capacity; use minimum mode after poor sleep.",
                 category="risk",
                 confidence=0.74,
                 source="progress_log",
